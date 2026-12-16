@@ -1,13 +1,13 @@
 {
-  "originHash" : "5ec94beb90cb99fef33a6d264bc11f629bebd15b8ef897a2a02f856d1cd6ad30",
+  "originHash" : "1e66b7fe98504dc072c67e49921c355ea809d0cd8cb8713c8bf4167e4dbceaaa",
   "pins" : [
     {
       "identity" : "nuke",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/kean/Nuke",
       "state" : {
-        "revision" : "30f7a7e72e0607d304fbf69c799474bd5fb6d1ce",
-        "version" : "13.2.0"
+        "revision" : "c240552c973374c25dc32dd4b8a426754449b5d3",
+        "version" : "14.0.0"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/scinfu/SwiftSoup",
       "state" : {
-        "revision" : "18b80329749eca5ea29fc50211dca5c7eff5bfec",
-        "version" : "2.13.9"
+        "revision" : "0f2673d141da653f5a0747525524dbed72dbc4ff",
+        "version" : "2.15.0"
       }
     }
   ],

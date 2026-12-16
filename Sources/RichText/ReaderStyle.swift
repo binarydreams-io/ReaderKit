@@ -15,9 +15,10 @@ public struct ReaderStyle: Sendable, Equatable {
   public var linkColor: Color
   /// The design of the body font.
   public var fontDesign: Font.Design
-  /// The size of body text in points. Headings and spacing scale from this value.
+  /// Body size in points at the default Dynamic Type setting. The reader
+  /// scales this value with the system body font, including custom sizes.
   public var baseFontSize: CGFloat
-  /// The space between lines of text, in points.
+  /// The space between lines in points, before Dynamic Type scaling.
   public var lineSpacing: CGFloat
 
   /// Creates a style. Each omitted value uses its default.

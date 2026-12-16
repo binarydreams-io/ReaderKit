@@ -7,6 +7,7 @@ These notices are informational. They do not change the applicable licenses.
 Copyright 2026 Binary Dreams, LLC.
 
 ReaderKit contains files under the Apache License 2.0 and the MIT License.
+The shared internal `ReaderKitMedia` target uses the MIT License.
 The applicable license is determined by file path in the
 [license section of the README](README.md#license-and-attribution).
 

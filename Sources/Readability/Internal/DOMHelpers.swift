@@ -17,6 +17,26 @@ enum DOMHelpers {
     return text
   }
 
+  static func rawText(in element: Element) -> String {
+    func collect(from node: Node, into output: inout String) {
+      if let textNode = node as? TextNode {
+        output.append(textNode.getWholeText())
+        return
+      }
+      if let childElement = node as? Element {
+        for child in childElement.getChildNodes() {
+          collect(from: child, into: &output)
+        }
+      }
+    }
+
+    var raw = ""
+    for node in element.getChildNodes() {
+      collect(from: node, into: &raw)
+    }
+    return raw
+  }
+
   /// Determine if a node should be considered for content extraction
   static func isProbablyVisible(_ element: Element) -> Bool {
     VisibilityRules.isProbablyVisibleForScoring(element)
@@ -29,6 +49,54 @@ enum DOMHelpers {
     return "\(className) \(id)".lowercased()
   }
 
+  static func isAnonymousDiv(_ element: Element) -> Bool {
+    element.tagName() == "div" && (element.getAttributes()?.size() ?? 0) == 0
+  }
+
+  static func hasContainerIdentity(_ element: Element) -> Bool {
+    if !element.id().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return true
+    }
+    let className = ((try? element.className()) ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return !className.isEmpty
+  }
+
+  static func isShareControl(_ identity: String) -> Bool {
+    identity.contains("share") && identity.firstMatch(of: /(^|[\s_-])(share|sharedaddy)([\s_-]|$)/) != nil
+  }
+
+  /// Use the same attributes when deciding whether to keep an image during
+  /// preprocessing and when promoting its lazy sources after extraction.
+  static func lazyImageSources(in element: Element) -> (src: String?, srcset: String?) {
+    var src: String?
+    var srcset: String?
+    guard let attributes = element.getAttributes() else { return (nil, nil) }
+    for attribute in attributes {
+      let key = attribute.getKey().lowercased()
+      guard !["src", "srcset", "alt", "class", "id", "style", "title"].contains(key) else { continue }
+      let value = attribute.getValue().trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !value.isEmpty, value != "null" else { continue }
+      if key == "data-srcset" || value.firstMatch(of: /\.(?:jpe?g|png|webp)\S*\s+\d/.ignoresCase()) != nil {
+        srcset = srcset ?? value
+      } else if key == "data-src" || value.wholeMatch(of: /\S+\.(?:jpe?g|png|webp)\S*/.ignoresCase()) != nil {
+        src = src ?? value
+      }
+    }
+    return (src, srcset)
+  }
+
+  static let articleMediaSelector = "figure, picture, img, video, audio, iframe, object, embed"
+
+  static func containsArticleMedia(_ element: Element) -> Bool {
+    (try? element.select(articleMediaSelector).isEmpty()) == false
+  }
+
+  static func hasStructuredFootnotes(_ element: Element, identity: String, dataType: String) -> Bool {
+    guard identity.contains("footnote") || dataType.contains("footnote") else { return false }
+    return (try? element.select("li[id^=fn], a[href^='#fnref']").isEmpty()) == false
+  }
+
   /// Change an element's tag name, preserving attributes and child order.
   /// Retagging into `<p>` strips Mozilla-noise attributes that shouldn't
   /// survive into readable output: purely-numeric auto-generated ids, and
@@ -37,11 +105,8 @@ enum DOMHelpers {
   /// (distinct from the simpler, generic `setTagName` above, which has none
   /// of this `<p>`-specific stripping).
   static func setNodeTag(_ element: Element, newTag: String) throws -> Element {
-    let doc = element.ownerDocument() ?? Document("")
     let normalizedTag = newTag.lowercased()
-    let newElement = try doc.createElement(normalizedTag)
-
-    try copyAttributes(from: element, to: newElement)
+    let newElement = try setTagName(element, newTag: normalizedTag)
     if normalizedTag == "p" {
       let idValue = element.id().trimmingCharacters(in: .whitespacesAndNewlines)
       if idValue.range(of: "^[0-9]{6,}$", options: [.regularExpression]) != nil {
@@ -57,13 +122,6 @@ enum DOMHelpers {
         try newElement.removeAttr("data-media-meta")
       }
     }
-    // Match Mozilla semantics: move nodes instead of cloning to avoid any
-    // possibility of duplicate/reordered child content during retagging.
-    while let firstChild = element.getChildNodes().first {
-      try newElement.appendChild(firstChild)
-    }
-
-    try element.replaceWith(newElement)
     return newElement
   }
 
@@ -72,8 +130,8 @@ enum DOMHelpers {
   /// treatment of in-page anchor links as less "linky" than real navigation.
   /// Canonical implementation shared by `ArticleCleaner`, `ContentExtractor`,
   /// `Readability.prepDocument`, and `NodeScoringManager`.
-  static func getLinkDensity(_ element: Element) throws -> Double {
-    let textLength = try getInnerText(element).count
+  static func getLinkDensity(_ element: Element, knownTextLength: Int? = nil) throws -> Double {
+    let textLength = try knownTextLength ?? getInnerText(element).count
     if textLength == 0 {
       return 0
     }
@@ -143,31 +201,6 @@ enum DOMHelpers {
     return false
   }
 
-  /// Detects a `<p>` sequence that looks like one paragraph split into many
-  /// short fragments — commonly seen in print-info tails where inline spans
-  /// get broken into consecutive short paragraphs. Looks at the leading
-  /// `paragraphs.prefix(6)` and requires at least 3 of them to be short.
-  ///
-  /// `requireProseStart` additionally requires a short fragment to start with
-  /// a letter, so formula-like content (e.g. "(1 + cos(x))/2") isn't
-  /// mistaken for fragmented prose. `ArticleCleaner.mergeFragmentedParagraphDivs`
-  /// (broad, any `<div>` of only-`<p>` children) and
-  /// `Readability.simplifyNestedElements` (narrow, one specific NYTimes
-  /// `div > div > article` shape) both use this detector but keep their own,
-  /// deliberately different, trigger/threshold and merge-output shape.
-  static func looksLikeFragmentedParagraphs(_ paragraphs: [Element], requireProseStart: Bool) -> Bool {
-    let prefix = Array(paragraphs.prefix(min(6, paragraphs.count)))
-    let shortPrefixCount = prefix.count(where: { paragraph in
-      let text = ((try? getInnerText(paragraph)) ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      guard text.count <= 24 else { return false }
-      guard requireProseStart else { return true }
-      guard let first = text.unicodeScalars.first else { return false }
-      return CharacterSet.letters.contains(first)
-    })
-    return shortPrefixCount >= 3
-  }
-
   /// Runs a CSS selector under `root` and excludes `root` itself from the
   /// results (by reference identity), since SwiftSoup's `select` includes the
   /// context element itself when it matches the selector — unlike a browser's
@@ -223,5 +256,25 @@ enum DOMHelpers {
     try cloneChildNodes(from: element, to: clone, in: doc)
 
     return clone
+  }
+
+  /// Only compare siblings selected by a site rule. Matching a URL alone
+  /// would lose different captions, alt text and links to the original.
+  static func removeDuplicateChildren(of parent: Element, matching matches: (Element) throws -> Bool) throws {
+    var previous: Element?
+    for node in parent.getChildNodes() {
+      if let text = node as? TextNode, text.isBlank() {
+        continue
+      }
+      guard let child = node as? Element, try matches(child) else {
+        previous = nil
+        continue
+      }
+      if let previous, try previous.outerHtml() == child.outerHtml() {
+        try child.remove()
+      } else {
+        previous = child
+      }
+    }
   }
 }

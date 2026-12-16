@@ -42,8 +42,6 @@ enum MksiteLeadImageFigureRule: SerializationSiteRule {
       return
     }
 
-    guard try matchesMksiteContextIfAvailable(articleContent) else { return }
-
     let doc = articleContent.ownerDocument() ?? Document("")
     let figure = try doc.createElement("figure")
     let figcaption = try doc.createElement("figcaption")
@@ -80,21 +78,8 @@ enum MksiteLeadImageFigureRule: SerializationSiteRule {
     try page.prependChild(figure)
   }
 
-  private static func matchesMksiteContextIfAvailable(_ articleContent: Element) throws -> Bool {
-    guard let document = articleContent.ownerDocument() else { return true }
-    let generatorMetas = try document.select("meta[name=generator]")
-    if generatorMetas.isEmpty() {
-      return true
-    }
-
-    for meta in generatorMetas {
-      let content = ((try? meta.attr("content")) ?? "").lowercased()
-      if content.contains("mksite") {
-        return true
-      }
-    }
-
-    return false
+  static func matchesLayout(in document: Document) -> Bool {
+    MksiteLeadingPublicationRule.matchesLayout(in: document)
   }
 
   private static func mergedStyle(existing: String, additions: [(String, String)]) -> String {

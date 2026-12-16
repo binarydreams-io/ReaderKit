@@ -26,52 +26,27 @@ enum StandardDiscussionModuleRule: PreExtractionDocumentRule {
   static let id = "standard-discussion-module"
   static let hosts: [String]? = nil
 
-  static func apply(to document: Document, sourceURL: URL?) throws {
-    try removeSubstackDiscussion(from: document, sourceURL: sourceURL)
-    try removeDisqusThread(from: document)
-  }
-
-  // MARK: - Substack
-
-  private static func removeSubstackDiscussion(
-    from document: Document,
-    sourceURL: URL?
-  ) throws {
-    guard isSubstack(sourceURL) else { return }
-
-    for discussion in try document.select("div#discussion").reversed() {
-      let hasSubstackComments =
-        (try? discussion.select("div#substack-comments").isEmpty()) == false
-      guard hasSubstackComments else { continue }
-      try discussion.remove()
+  static func apply(to document: Document, sourceURL: URL?) throws -> Bool {
+    var changed = false
+    if SiteRuleHostMatching.matches(["substack.com"], sourceURL?.host) {
+      for discussion in try document.select("div#discussion").reversed() {
+        guard try !discussion.select("div#substack-comments").isEmpty() else { continue }
+        try discussion.remove()
+        changed = true
+      }
     }
-  }
 
-  private static func isSubstack(_ sourceURL: URL?) -> Bool {
-    guard let host = sourceURL?.host?.lowercased() else { return false }
-    return host == "substack.com" || host.hasSuffix(".substack.com")
-  }
-
-  // MARK: - Disqus
-
-  /// Remove canonical Disqus embed roots.
-  ///
-  /// `div#disqus_thread` is the universal Disqus embed target and has
-  /// extremely low false-positive risk. No source URL gate is needed.
-  private static func removeDisqusThread(from document: Document) throws {
     for thread in try document.select("div#disqus_thread").reversed() {
       let parent = thread.parent()
       try thread.remove()
-
-      // Clean up the parent wrapper when it becomes an empty, anonymous div.
-      if let parent,
-         parent.children().isEmpty(),
-         parent.tagName().uppercased() == "DIV",
-         ((try? parent.className()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-         parent.id().isEmpty
+      changed = true
+      if let parent, parent.tagName().lowercased() == "div",
+         parent.children().isEmpty(), DOMTraversal.isElementWithoutContent(parent),
+         !DOMHelpers.hasContainerIdentity(parent)
       {
         try parent.remove()
       }
     }
+    return changed
   }
 }

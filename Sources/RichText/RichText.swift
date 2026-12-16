@@ -4,41 +4,30 @@
 import Foundation
 import SwiftSoup
 
-/// Converts Readability's cleaned article DOM into a native `[ArticleBlock]`.
-///
-/// Organized like `Readability`: a small main type plus focused extensions
-/// (`RichText+Blocks`, `RichText+Inline`, `RichText+Embed`). Prefer the
-/// `init(content:baseURL:)` path fed by `Readability.extractContent()` so the
-/// HTML is parsed once; `init(html:baseURL:)` exists for standalone use and tests.
+/// Converts article HTML into native content. Initialize with `init(html:baseURL:)`,
+/// then call `blocks()` to read the paragraphs, media, and other blocks in order.
 public struct RichText {
-  let root: Element
+  private let root: Element
   let baseURL: URL?
 
-  /// Creates a converter that parses `html` once for block extraction.
+  /// Parses the complete HTML body, including siblings of any article wrapper.
   ///
   /// - Parameters:
   ///   - html: The HTML to convert.
   ///   - baseURL: The URL that resolves relative image and link URLs.
-  /// - Throws: A SwiftSoup parsing error if the HTML cannot be parsed.
+  /// - Throws: `CancellationError` if the task was cancelled, or a SwiftSoup
+  ///   parsing error if the HTML cannot be parsed.
   public init(html: String, baseURL: URL? = nil) throws {
-    if let baseURL {
-      self.root = try SwiftSoup.parse(html, baseURL.absoluteString).body() ?? SwiftSoup.parse(html)
-    } else {
-      self.root = try SwiftSoup.parse(html).body() ?? SwiftSoup.parse(html)
-    }
+    try Task.checkCancellation()
+    let document = try SwiftSoup.parse(html, baseURL?.absoluteString ?? "")
+    self.root = document.body() ?? document
     self.baseURL = baseURL
   }
 
-  /// Use an already-cleaned Readability content element (no re-parse).
+  /// ReaderKit can hand the cleaned DOM directly to the renderer.
   package init(content: Element, baseURL: URL?) {
     self.root = content
     self.baseURL = baseURL
-  }
-
-  /// The element whose children are the article's block-level content.
-  /// Readability wraps content in `#readability-page-1`; descend into it when present.
-  var contentRoot: Element {
-    (try? root.select("#readability-page-1").first()) ?? root
   }
 
   /// Returns the block-level content of the article.
@@ -47,6 +36,21 @@ public struct RichText {
   ///   or a SwiftSoup error if a DOM query fails.
   public func blocks() throws -> [ArticleBlock] {
     try Task.checkCancellation()
-    return try parseBlocks(in: contentRoot)
+    return try parseBlocks(in: root)
+  }
+
+  func url(for attribute: String, in element: Element) throws -> URL? {
+    guard element.hasAttr(attribute) else { return nil }
+    let raw = try element.attr(attribute).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else { return nil }
+    return resolve(raw, in: element)
+  }
+
+  func resolve(_ source: String, in element: Element) -> URL? {
+    let base = element.getBaseUri()
+    let page = base.isEmpty ? baseURL : URL(string: base) ?? baseURL
+    guard let url = URL(string: source, relativeTo: page)?.absoluteURL,
+          let scheme = url.scheme, scheme.lowercased() != "javascript" else { return nil }
+    return url
   }
 }

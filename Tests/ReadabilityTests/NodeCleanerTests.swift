@@ -27,7 +27,7 @@ struct NodeCleanerTests {
       return
     }
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: body, stripUnlikelyCandidates: true)
 
     let supplemental = try doc.select("#supplemental-1")
@@ -45,7 +45,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: true)
 
     let banner = try doc.select(".banner-ad")
@@ -65,7 +65,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: true)
 
     let comments = try doc.select(".comments")
@@ -83,7 +83,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: true)
 
     let article = try doc.select("article")
@@ -104,7 +104,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: true)
 
     let nav = try doc.select("nav")
@@ -127,7 +127,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: true)
 
     let sections = try doc.select("section")
@@ -146,7 +146,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: false)
 
     let banner = try doc.select(".banner-ad")
@@ -165,7 +165,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let root = try #require(doc.select("table").first())
 
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     try cleaner.removeUnlikelyCandidates(from: root, stripUnlikelyCandidates: true)
 
     let cell = try doc.select("td")
@@ -175,46 +175,46 @@ struct NodeCleanerTests {
   // MARK: - Byline Extraction Tests
 
   @Test
-  func `checkAndExtractByline extracts author from rel attribute`() throws {
+  func `bylineMatch extracts author from rel attribute`() throws {
     let html = "<span rel='author'>John Doe</span>"
     let doc = try SwiftSoup.parseBodyFragment(html)
     let span = try #require(doc.select("span").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(span, matchString: "")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: span)
 
-    #expect(shouldRemove == true)
-    #expect(cleaner.getExtractedByline() == "John Doe")
+    #expect(match?.removeContainer == true)
+    #expect(match?.text == "John Doe")
   }
 
   @Test
-  func `checkAndExtractByline extracts author from itemprop`() throws {
+  func `bylineMatch extracts author from itemprop`() throws {
     let html = "<span itemprop='author'>Jane Smith</span>"
     let doc = try SwiftSoup.parseBodyFragment(html)
     let span = try #require(doc.select("span").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(span, matchString: "")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: span)
 
-    #expect(shouldRemove == true)
-    #expect(cleaner.getExtractedByline() == "Jane Smith")
+    #expect(match?.removeContainer == true)
+    #expect(match?.text == "Jane Smith")
   }
 
   @Test
-  func `checkAndExtractByline extracts from byline class`() throws {
+  func `bylineMatch extracts from byline class`() throws {
     let html = "<div class='byline'>Written by Bob</div>"
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(div, matchString: "byline")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: div)
 
-    #expect(shouldRemove == true)
-    #expect(cleaner.getExtractedByline() == "Written by Bob")
+    #expect(match?.removeContainer == true)
+    #expect(match?.text == "Written by Bob")
   }
 
   @Test
-  func `checkAndExtractByline prefers itemprop name child`() throws {
+  func `bylineMatch prefers itemprop name child`() throws {
     let html = """
     <div itemprop="author">
         <span itemprop="name">Actual Author</span>
@@ -224,15 +224,15 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(div, matchString: "")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: div)
 
-    #expect(shouldRemove == true)
-    #expect(cleaner.getExtractedByline() == "Actual Author")
+    #expect(match?.removeContainer == true)
+    #expect(match?.text == "Actual Author")
   }
 
   @Test
-  func `checkAndExtractByline prefers author-link text over title suffix`() throws {
+  func `bylineMatch prefers author-link text over title suffix`() throws {
     let html = """
     <div class="author">
         <a class="author-link" href="/author/ben-silverman">Ben Silverman</a>
@@ -242,39 +242,24 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div.author").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(div, matchString: "author")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: div)
 
-    #expect(shouldRemove == true)
-    #expect(cleaner.getExtractedByline() == "Ben Silverman")
+    #expect(match?.removeContainer == true)
+    #expect(match?.text == "Ben Silverman")
   }
 
   @Test
-  func `checkAndExtractByline skips if too long`() throws {
+  func `bylineMatch skips if too long`() throws {
     let longName = String(repeating: "A", count: 101)
     let html = "<span rel='author'>\(longName)</span>"
     let doc = try SwiftSoup.parseBodyFragment(html)
     let span = try #require(doc.select("span").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(span, matchString: "")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: span)
 
-    #expect(shouldRemove == false)
-    #expect(cleaner.getExtractedByline() == nil)
-  }
-
-  @Test
-  func `checkAndExtractByline skips if already have byline`() throws {
-    let html = "<span rel='author'>Second Author</span>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let span = try #require(doc.select("span").first())
-
-    let cleaner = NodeCleaner(options: .default)
-    cleaner.setArticleByline("First Author")
-    let shouldRemove = cleaner.checkAndExtractByline(span, matchString: "")
-
-    #expect(shouldRemove == false)
-    #expect(cleaner.getExtractedByline() == "First Author")
+    #expect(match == nil)
   }
 
   // MARK: - Header Duplicate Title Tests
@@ -285,8 +270,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let h1 = try #require(doc.select("h1").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    cleaner.setArticleTitle("Article Title Here")
+    let cleaner = NodeCleaner(articleTitle: "Article Title Here")
 
     #expect(cleaner.headerDuplicatesTitle(h1) == true)
   }
@@ -297,8 +281,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let h2 = try #require(doc.select("h2").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    cleaner.setArticleTitle("Article Title")
+    let cleaner = NodeCleaner(articleTitle: "Article Title")
 
     #expect(cleaner.headerDuplicatesTitle(h2) == true)
   }
@@ -309,8 +292,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let h1 = try #require(doc.select("h1").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    cleaner.setArticleTitle("Article Title")
+    let cleaner = NodeCleaner(articleTitle: "Article Title")
 
     #expect(cleaner.headerDuplicatesTitle(h1) == false)
   }
@@ -321,8 +303,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    cleaner.setArticleTitle("Article Title")
+    let cleaner = NodeCleaner(articleTitle: "Article Title")
 
     #expect(cleaner.headerDuplicatesTitle(div) == false)
   }
@@ -335,9 +316,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isProbablyVisible(div) == false)
+    #expect(DOMHelpers.isProbablyVisible(div) == false)
   }
 
   @Test
@@ -346,9 +325,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isProbablyVisible(div) == false)
+    #expect(DOMHelpers.isProbablyVisible(div) == false)
   }
 
   @Test
@@ -357,9 +334,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isProbablyVisible(div) == false)
+    #expect(DOMHelpers.isProbablyVisible(div) == false)
   }
 
   @Test
@@ -368,9 +343,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isProbablyVisible(div) == false)
+    #expect(DOMHelpers.isProbablyVisible(div) == false)
   }
 
   @Test
@@ -379,9 +352,7 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isProbablyVisible(div) == true)
+    #expect(DOMHelpers.isProbablyVisible(div) == true)
   }
 
   @Test
@@ -390,40 +361,26 @@ struct NodeCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isProbablyVisible(div) == true)
-  }
-
-  // MARK: - Modal Dialog Check Tests
-
-  @Test
-  func `isModalDialog detects modal dialog`() throws {
-    let html = "<div aria-modal='true' role='dialog'>Modal</div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isModalDialog(div) == true)
+    #expect(DOMHelpers.isProbablyVisible(div) == true)
   }
 
   @Test
-  func `isModalDialog returns false for non-modal`() throws {
-    let html = "<div role='dialog'>Regular dialog</div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = NodeCleaner(options: .default)
-
-    #expect(cleaner.isModalDialog(div) == false)
+  func `strict cleaning drops dialogs and preserves regular content`() throws {
+    let doc = try SwiftSoup.parseBodyFragment("""
+      <div role="dialog" aria-modal="true">Modal</div>
+      <div role="dialog">Dialog</div>
+      <div>Keep this</div>
+      """)
+    let body = try #require(doc.body())
+    try NodeCleaner().removeUnlikelyCandidates(from: body, stripUnlikelyCandidates: true)
+    #expect(try body.text() == "Keep this")
   }
 
   // MARK: - Text Similarity Tests
 
   @Test
   func `textSimilarity returns 1 for identical strings`() {
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     let similarity = cleaner.textSimilarity("Hello World", "Hello World")
 
     #expect(similarity == 1.0)
@@ -431,7 +388,7 @@ struct NodeCleanerTests {
 
   @Test
   func `textSimilarity returns 0 for completely different strings`() {
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     let similarity = cleaner.textSimilarity("Hello World", "Completely Different")
 
     #expect(similarity == 0.0)
@@ -439,7 +396,7 @@ struct NodeCleanerTests {
 
   @Test
   func `textSimilarity returns high value for similar strings`() {
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     let similarity = cleaner.textSimilarity("Article Title Here", "The Article Title")
 
     #expect(similarity > 0.75)
@@ -447,7 +404,7 @@ struct NodeCleanerTests {
 
   @Test
   func `textSimilarity handles case insensitivity`() {
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     let similarity = cleaner.textSimilarity("HELLO WORLD", "hello world")
 
     #expect(similarity == 1.0)
@@ -455,54 +412,29 @@ struct NodeCleanerTests {
 
   @Test
   func `textSimilarity handles empty strings`() {
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     let similarity = cleaner.textSimilarity("", "Hello")
 
     #expect(similarity == 0.0)
   }
 
-  // MARK: - Remove Matching Elements Tests
-
-  @Test
-  func `removeMatchingElements removes based on filter`() throws {
-    let html = """
-    <div>
-        <p class="keep">Keep</p>
-        <p class="remove">Remove</p>
-    </div>
-    """
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let root = try #require(doc.select("div").first())
-
-    let cleaner = NodeCleaner(options: .default)
-    try cleaner.removeMatchingElements(from: root) { _, matchString in
-      matchString.contains("remove")
-    }
-
-    let keep = try doc.select(".keep")
-    let remove = try doc.select(".remove")
-
-    #expect(!keep.isEmpty())
-    #expect(remove.isEmpty())
-  }
-
   // MARK: - Edge Cases
 
   @Test
-  func `checkAndExtractByline skips empty elements`() throws {
+  func `bylineMatch skips empty elements`() throws {
     let html = "<span rel='author'>   </span>"
     let doc = try SwiftSoup.parseBodyFragment(html)
     let span = try #require(doc.select("span").first())
 
-    let cleaner = NodeCleaner(options: .default)
-    let shouldRemove = cleaner.checkAndExtractByline(span, matchString: "")
+    let cleaner = NodeCleaner()
+    let match = try cleaner.bylineMatch(in: span)
 
-    #expect(shouldRemove == false)
+    #expect(match == nil)
   }
 
   @Test
   func `textSimilarity handles partial overlap`() {
-    let cleaner = NodeCleaner(options: .default)
+    let cleaner = NodeCleaner()
     let similarity = cleaner.textSimilarity("Hello World Test", "Hello World Example")
 
     // Should be between 0 and 1

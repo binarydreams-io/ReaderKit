@@ -38,15 +38,11 @@ enum AntirezProsePreRule: SerializationSiteRule {
       }
 
       let topLevelElements = article.children().array()
-      guard topLevelElements.count == 1, topLevelElements.first === pre else {
+      guard topLevelElements.count == 1, topLevelElements.first === pre, (try? pre.select("code").isEmpty()) != false else {
         continue
       }
 
-      guard (try? pre.select("code").isEmpty()) != false else {
-        continue
-      }
-
-      let text = AntirezExcerptRule.collectRawText(from: pre)
+      let text = DOMHelpers.rawText(in: pre)
         .trimmingCharacters(in: .whitespacesAndNewlines)
       guard !text.isEmpty else {
         continue

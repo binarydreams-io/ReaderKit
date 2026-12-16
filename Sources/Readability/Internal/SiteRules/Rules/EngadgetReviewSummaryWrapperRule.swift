@@ -17,15 +17,12 @@ enum EngadgetReviewSummaryWrapperRule: ArticleCleanerSiteRule {
   static let id = "engadget-review-summary-wrapper"
   static let hosts: [String]? = ["engadget.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for paragraph in try articleContent.select("div > p") {
-      guard paragraph.parent() != nil else { continue }
-      guard let previous = try paragraph.previousElementSibling() else { continue }
-      guard previous.tagName().lowercased() == "div" else { continue }
+      guard paragraph.parent() != nil, let previous = try paragraph.previousElementSibling(), previous.tagName().lowercased() == "div" else { continue }
 
       let listCount = try previous.select("ul").count
-      guard listCount >= 2 else { continue }
-      guard let previousPrevious = try previous.previousElementSibling() else { continue }
+      guard listCount >= 2, let previousPrevious = try previous.previousElementSibling() else { continue }
 
       let leadIn = ((try? DOMHelpers.getInnerText(paragraph)) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)

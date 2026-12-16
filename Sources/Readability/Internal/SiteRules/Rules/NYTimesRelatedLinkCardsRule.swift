@@ -17,76 +17,53 @@ enum NYTimesRelatedLinkCardsRule: ArticleCleanerSiteRule {
   static let id = "nytimes-related-link-cards"
   static let hosts: [String]? = ["nytimes.com"]
 
-  static func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     let links = try articleContent.select("a[href*=module=RelatedLinks][href*=pgtype=Article]")
-    var cardContainers: [Element] = []
-    var sectionContainers: [Element] = []
-
+    var cards: [Element] = []
+    var sections: [Element] = []
+    var seen = Set<ObjectIdentifier>()
     for link in links {
-      var cursor: Element? = link
-      while let node = cursor {
-        let tag = node.tagName().lowercased()
-        if tag == "div",
-           node.parent()?.tagName().lowercased() == "section"
-        {
-          sectionContainers.append(node)
-          break
-        }
-        if tag == "div",
-           node.parent()?.tagName().lowercased() == "div"
-        {
-          cardContainers.append(node)
-          break
-        }
-        if tag == "article" || node.parent() == nil {
-          break
-        }
-        cursor = node.parent()
+      guard let container = relatedContainer(of: link), seen.insert(ObjectIdentifier(container)).inserted else { continue }
+      if container.parent()?.tagName().lowercased() == "section" {
+        sections.append(container)
+      } else {
+        cards.append(container)
       }
     }
 
-    for container in cardContainers.reversed() {
-      guard container.parent() != nil else { continue }
-      let allLinks = try container.select("a")
-      guard !allLinks.isEmpty() else { continue }
-      let relatedLinksCount = allLinks.array().count(where: { link in
-        let href = ((try? link.attr("href")) ?? "").lowercased()
-        return href.contains("module=relatedlinks") && href.contains("pgtype=article")
-      })
-      let textLength = try DOMHelpers.getInnerText(container)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .count
-      if relatedLinksCount == allLinks.count, textLength <= 260 {
-        try container.remove()
-      }
+    for card in cards.reversed() where try containsOnlyRelatedLinks(card, textLimit: 260) {
+      try card.remove()
     }
+    for section in sections.reversed() {
+      guard try containsOnlyRelatedLinks(section, textLimit: 420),
+            try section.select("h1, h2, h3, h4, h5, h6").isEmpty(),
+            try DOMHelpers.getLinkDensity(section) >= 0.15 else { continue }
+      try section.remove()
+    }
+  }
 
-    for container in sectionContainers.reversed() {
-      guard container.parent() != nil else { continue }
-      let headingCount = try container.select("h1, h2, h3, h4, h5, h6").count
-      if headingCount > 0 {
-        continue
-      }
-
-      let allLinks = try container.select("a")
-      guard !allLinks.isEmpty() else { continue }
-
-      let relatedLinksCount = allLinks.array().count(where: { link in
-        let href = ((try? link.attr("href")) ?? "").lowercased()
-        return href.contains("module=relatedlinks") && href.contains("pgtype=article")
-      })
-
-      let textLength = try DOMHelpers.getInnerText(container)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .count
-      let linkDensity = try context.getLinkDensity(container)
-
-      if relatedLinksCount == allLinks.count,
-         textLength <= 420,
-         linkDensity >= 0.15
+  private static func relatedContainer(of link: Element) -> Element? {
+    var current = link.parent()
+    while let node = current, node.tagName().lowercased() != "article" {
+      let parent = node.parent()
+      if node.tagName().lowercased() == "div",
+         let tag = parent?.tagName().lowercased(), tag == "div" || tag == "section"
       {
-        try container.remove()
+        return node
       }
+      current = parent
+    }
+    return nil
+  }
+
+  private static func containsOnlyRelatedLinks(_ container: Element, textLimit: Int) throws -> Bool {
+    guard container.parent() != nil, !DOMHelpers.containsArticleMedia(container),
+          try DOMHelpers.getInnerText(container).count <= textLimit else { return false }
+    let links = try container.select("a")
+    guard !links.isEmpty() else { return false }
+    return try links.allSatisfy { link in
+      let href = try link.attr("href").lowercased()
+      return href.contains("module=relatedlinks") && href.contains("pgtype=article")
     }
   }
 }

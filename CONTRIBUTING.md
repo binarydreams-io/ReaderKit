@@ -1,7 +1,29 @@
 # Contributing
 
-ReaderKit uses Swift tools 6.2 and the Swift 6 language mode.
-The release toolchain is Swift 6.4.
+ReaderKit uses Swift tools 6.4 and the Swift 6 language mode.
+CI installs checksum-verified builds of SwiftFormat, SwiftLint and actionlint.
+The quality gate uses the tools on your PATH. It checks their results without
+requiring specific versions. Use Xcode 27 or later with the iOS and macOS SDKs.
+Release tags must still identify the checked-out commit and use `MAJOR.MINOR.PATCH`.
+Update `CITATION.cff` when publishing a release.
+
+## Dependency checks
+
+The package accepts minor and patch updates within each dependency's major version.
+The checked-in lockfiles keep local development and CI builds reproducible.
+When updating packages, use the same pins for the library and the sample clients.
+Refresh both lockfiles together and run the consumer and lower-bound checks.
+
+```bash
+swift package update
+cp Package.resolved CompileFixtures/Consumer/Package.resolved
+./scripts/verify-consumers.sh
+./scripts/test-minimum-dependencies.sh
+```
+
+The last command builds and tests a temporary copy in Release mode. It reads
+the direct dependency lower bounds from `Package.swift` and leaves the working
+copy and both lockfiles untouched.
 
 ## Development
 

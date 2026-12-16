@@ -3,18 +3,21 @@
 // Modified by Binary Dreams, LLC.
 
 import Foundation
+import SwiftSoup
 
 /// Configuration options for Readability parsing.
 public struct ReadabilityOptions: Sendable {
-  /// Maximum number of elements to parse (0 = no limit). Mirrors upstream's DoS
-  /// guard: extraction aborts with `ReadabilityError.tooManyElements` before
-  /// scoring if the document has more elements than this.
+  /// Maximum DOM element count after HTML parsing and again before scoring.
+  /// Includes hidden elements and scripts in the original document. Nonpositive
+  /// values disable the limit. This does not bound download size or HTML parsing.
   public var maxElementsToParse: Int
 
-  /// Number of top candidates to consider for article extraction.
+  /// Number of ranked candidates to consider. Zero and negative counts
+  /// use the fallback selection without keeping ranked candidates.
   public var topCandidateCount: Int
 
-  /// Minimum character count for valid content.
+  /// Character threshold for ending retries. A shorter nonempty article
+  /// can still be returned when no attempt meets the threshold.
   public var minimumCharacterCount: Int
 
   /// Whether the output HTML keeps its CSS classes.
@@ -28,10 +31,13 @@ public struct ReadabilityOptions: Sendable {
 
   /// A regular expression that matches the URLs of allowed video embeds.
   ///
-  /// An empty string selects the built-in pattern.
+  /// An empty string selects the built-in list of video hosts. Custom
+  /// patterns are matched case-insensitively against the source URL.
+  /// An invalid pattern permits no embeds.
   public var allowedVideoURLPattern: String
 
-  /// Modifier for link density calculation.
+  /// Value added to link density thresholds in conditional cleanup.
+  /// A positive value tolerates a higher proportion of linked text.
   public var linkDensityModifier: Double
 
   /// Enable debug logging.
@@ -55,13 +61,21 @@ public struct ReadabilityOptions: Sendable {
     self.preservesClasses = preservesClasses
     self.parsesJSONLD = parsesJSONLD
     self.classesToPreserve = classesToPreserve
-    self.allowedVideoURLPattern = allowedVideoURLPattern.isEmpty
-      ? Configuration.defaultVideoRegex
-      : allowedVideoURLPattern
+    self.allowedVideoURLPattern = allowedVideoURLPattern
     self.linkDensityModifier = linkDensityModifier
     self.isDebugLoggingEnabled = isDebugLoggingEnabled
   }
 
   /// The options with all default values.
   public static let `default` = ReadabilityOptions()
+}
+
+extension ReadabilityOptions {
+  func validateElementCount(in document: Document) throws {
+    guard maxElementsToParse > 0 else { return }
+    let count = try document.getAllElements().count
+    guard count <= maxElementsToParse else {
+      throw ReadabilityError.tooManyElements(count: count, limit: maxElementsToParse)
+    }
+  }
 }

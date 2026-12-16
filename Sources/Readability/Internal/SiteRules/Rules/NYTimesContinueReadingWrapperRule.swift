@@ -17,18 +17,14 @@ enum NYTimesContinueReadingWrapperRule: ArticleCleanerSiteRule {
   static let id = "nytimes-continue-reading-wrapper"
   static let hosts: [String]? = ["nytimes.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for wrapper in try articleContent.select("div[id$=-wrapper]") {
-      let id = wrapper.id().lowercased()
-      guard id.range(of: "^mid\\d+-wrapper$", options: .regularExpression) != nil else { continue }
-      let type = ((try? wrapper.attr("type")) ?? "").lowercased()
-      let links = try wrapper.select("a[href^=#after-mid]")
-      guard !links.isEmpty() else { continue }
-      let text = ((try? DOMHelpers.getInnerText(wrapper)) ?? "")
-        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-      if type == "rank" || text.contains("continue reading the main story") {
+      guard wrapper.id().lowercased().wholeMatch(of: /mid\d+-wrapper/) != nil,
+            let link = try wrapper.select("a[href^=#after-mid]").first(),
+            !DOMHelpers.containsArticleMedia(wrapper) else { continue }
+      let text = try wrapper.text().lowercased()
+      guard try text == link.text().lowercased() else { continue }
+      if try wrapper.attr("type").lowercased() == "rank" || text == "continue reading the main story" {
         try wrapper.remove()
       }
     }

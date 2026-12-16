@@ -17,8 +17,10 @@ public struct Readability: ~Copyable {
   ///   - baseURL: The URL of the page. The parser uses it to resolve relative URLs
   ///     and to select site rules.
   ///   - options: The extraction options.
-  /// - Throws: A SwiftSoup parsing error if the HTML cannot be parsed.
+  /// - Throws: `CancellationError` if the task was cancelled, or a SwiftSoup
+  ///   parsing error if the HTML cannot be parsed.
   public init(html: String, baseURL: URL? = nil, options: ReadabilityOptions = .default) throws {
+    try Task.checkCancellation()
     if let baseURL {
       self.doc = try SwiftSoup.parse(html, baseURL.absoluteString)
     } else {
@@ -31,6 +33,8 @@ public struct Readability: ~Copyable {
   ///
   /// This method consumes the instance. Extraction mutates the internal `Document`,
   /// so you cannot use a `Readability` value again.
+  /// - Throws: A ReadabilityError for missing content or an element limit,
+  ///   CancellationError on cancellation, or a SwiftSoup error during processing.
   public consuming func parse() throws -> ReadabilityResult {
     try executeParse(inspectionContext: nil)
   }
@@ -38,6 +42,7 @@ public struct Readability: ~Copyable {
   /// Parses the document and returns the result together with a full extraction trace.
   ///
   /// This method consumes the instance. See `parse()`.
+  /// - Throws: The same extraction, cancellation and HTML errors as `parse()`.
   public consuming func parseWithInspection() throws -> (result: ReadabilityResult, report: InspectionReport) {
     let ctx = InspectionContext(charThreshold: options.minimumCharacterCount)
     let result = try executeParse(inspectionContext: ctx)
@@ -47,16 +52,7 @@ public struct Readability: ~Copyable {
   /// Extract readable content and return the cleaned DOM subtree together with
   /// metadata, instead of a serialized HTML string. Consumes the instance — see `parse()`.
   package consuming func extractContent() throws -> ReadableContent {
-    let core = try extractCore(inspectionContext: nil)
-    return ReadableContent(
-      title: core.title,
-      byline: core.byline,
-      dir: core.dir,
-      lang: core.lang,
-      siteName: core.metadata.siteName,
-      publishedTime: core.metadata.publishedTime,
-      content: core.cleaned
-    )
+    try extractCore(inspectionContext: nil)
   }
 }
 
@@ -75,12 +71,14 @@ extension Readability {
   /// design — it carries a non-Sendable SwiftSoup `Element`, so it must be
   /// consumed within the same off-main call and never leaks into the public API.
   package struct ReadableContent {
-    package var title: String
-    package var byline: String?
-    package var dir: String?
-    package var lang: String?
-    package var siteName: String?
-    package var publishedTime: String?
-    package var content: Element
+    package let title: String
+    package let byline: String?
+    package let dir: String?
+    package let lang: String?
+    package let siteName: String?
+    package let publishedTime: String?
+    package let content: Element
+    let textContent: String
+    let excerpt: String?
   }
 }

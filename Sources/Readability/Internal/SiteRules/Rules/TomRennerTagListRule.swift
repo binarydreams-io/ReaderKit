@@ -29,7 +29,7 @@ enum TomRennerTagListRule: ArticleCleanerSiteRule {
   static let id = "tomrenner-tag-list"
   static let hosts: [String]? = ["tomrenner.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     // Collect all <ul> elements. Process in reverse so removal does not
     // invalidate the remaining index positions.
     let uls = try articleContent.select("ul").array().reversed()
@@ -41,13 +41,11 @@ enum TomRennerTagListRule: ArticleCleanerSiteRule {
       guard try ul.nextElementSibling() == nil else { continue }
 
       let items = ul.children().array()
-      guard !items.isEmpty else { continue }
-      guard items.allSatisfy({ $0.tagName().lowercased() == "li" }) else { continue }
+      guard !items.isEmpty, items.allSatisfy({ $0.tagName().lowercased() == "li" }) else { continue }
 
       let allTagLinks = items.allSatisfy { li in
         let links = (try? li.select("a")) ?? Elements()
-        guard links.count == 1 else { return false }
-        guard let link = links.first() else { return false }
+        guard links.count == 1, let link = links.first() else { return false }
 
         let href = (try? link.attr("href")) ?? ""
         guard href.contains("/tags/") else { return false }

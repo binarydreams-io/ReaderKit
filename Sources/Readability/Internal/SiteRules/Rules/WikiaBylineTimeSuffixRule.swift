@@ -30,15 +30,8 @@ enum WikiaBylineTimeSuffixRule: BylineSiteRule {
     let compact = byline
       .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard compact.contains("•") else {
-      return compact
-    }
-
-    let parts = compact.split(separator: "•", maxSplits: 1, omittingEmptySubsequences: true)
-    guard let author = parts.first else {
-      return compact
-    }
-    let cleaned = String(author).trimmingCharacters(in: .whitespacesAndNewlines)
-    return cleaned.isEmpty ? compact : cleaned
+    guard let suffix = compact.firstMatch(of: /\s*•\s*[0-9]+\s*(?:mo|[smhdwy])(?: ago)?$/) else { return compact }
+    let author = compact[..<suffix.range.lowerBound]
+    return author.isEmpty ? compact : String(author)
   }
 }

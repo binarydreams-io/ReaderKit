@@ -19,11 +19,11 @@ struct EmbedBlockView: View {
               if let img = state.image {
                 img.resizable().scaledToFit()
               } else {
-                Rectangle().fill(.quaternary).aspectRatio(16.0 / 9.0, contentMode: .fit)
+                posterPlaceholder
               }
             }
           } else {
-            Rectangle().fill(.quaternary).aspectRatio(16.0 / 9.0, contentMode: .fit)
+            posterPlaceholder
           }
           Image(systemName: "play.circle.fill")
             .font(.system(size: 48))
@@ -33,8 +33,8 @@ struct EmbedBlockView: View {
       case .link:
         HStack(spacing: 10) {
           Image(systemName: "link")
-          Text(embed.title ?? embed.url.host() ?? embed.url.absoluteString)
-            .lineLimit(1)
+          Text(verbatim: embed.title ?? embed.url.host() ?? embed.url.absoluteString)
+            .font(.system(size: style.baseFontSize, design: style.fontDesign))
           Spacer()
           Image(systemName: "arrow.up.forward.square")
         }
@@ -46,10 +46,17 @@ struct EmbedBlockView: View {
     .accessibilityLabel(accessibilityLabel)
   }
 
-  private var accessibilityLabel: String {
+  private var posterPlaceholder: some View {
+    Rectangle().fill(.quaternary).aspectRatio(16.0 / 9.0, contentMode: .fit)
+  }
+
+  private var accessibilityLabel: Text {
+    if let title = embed.title, !title.isEmpty {
+      return Text(verbatim: title)
+    }
     switch embed.kind {
-    case .video: embed.title ?? "Play video"
-    case .link: embed.title ?? embed.url.host() ?? embed.url.absoluteString
+    case .video: return Text("Open video", bundle: .module)
+    case .link: return Text(verbatim: embed.url.host() ?? embed.url.absoluteString)
     }
   }
 }

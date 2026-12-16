@@ -16,9 +16,8 @@ struct MozillaCustomizeSyncSectionRule: ArticleCleanerSiteRule {
   static let id = "mozilla-customize-sync-section"
   static let hosts: [String]? = ["mozilla.org"]
 
-  static func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws {
-    guard let mainContent = try articleContent.select("#main-content").first() else { return }
-    guard try mainContent.select("#intro, #customizers-wrapper").count >= 2 else { return }
+  static func clean(_ articleContent: Element) throws {
+    guard let mainContent = try articleContent.select("#main-content").first(), try mainContent.select("#intro, #customizers-wrapper").count >= 2 else { return }
 
     let syncSections = try mainContent.select("#sync.ga-section")
     for section in syncSections {

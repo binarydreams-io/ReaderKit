@@ -32,7 +32,7 @@ public struct InspectionReport: Sendable {
   public struct ClassWeightComponent: Sendable {
     /// The attribute that was checked: "class" or "id".
     public let attribute: String
-    /// Whether the match was positive or negative: "positive" or "negative".
+    /// Pattern group, such as `positive`, `negative` or `negative-token`.
     public let side: String
     /// All pattern strings from the configuration that matched within this attribute.
     public let matchedPatterns: [String]
@@ -56,8 +56,10 @@ public struct InspectionReport: Sendable {
     public let classWeightTotal: Double
     /// Matched pattern groups that make up classWeightTotal, by attribute and side.
     public let classWeightComponents: [ClassWeightComponent]
-    /// Approximate score from child propagation: score - baseScore - classWeightTotal.
+    /// Points propagated by descendants, before link-density scaling.
     public let childrenScore: Double
+    /// Change to the raw score from link-density scaling.
+    public let linkDensityAdjustment: Double
   }
 
   /// One step captured during the `findBetterParentCandidate` traversal.
@@ -208,11 +210,33 @@ public struct InspectionReport: Sendable {
     public let contentLength: Int
     /// The configured `ReadabilityOptions.minimumCharacterCount` for comparison.
     public let minimumCharacterCount: Int
-    /// Whether this pass met `minimumCharacterCount` and became the accepted final result.
+    /// Intermediate cleanup steps before the acceptance check.
+    public let preparationSnapshots: [CleanupSnapshot]
+    /// Whether the prepared text met `minimumCharacterCount` before final cleanup.
+    /// See `InspectionReport/selectedPassNumber` for the pass that supplied the result.
     public let isAccepted: Bool
   }
 
+  /// Why extraction returned this article.
+  public enum SelectionReason: Sendable, Equatable {
+    /// The prepared article reached the configured threshold.
+    case thresholdMet
+    /// The longest usable attempt won, with ties resolved in document processing order.
+    case longestAttempt
+    /// A site-specific rule supplied the article outside the normal attempts.
+    case siteFallback
+    /// Final cleanup emptied a preferred attempt and another pass supplied the result.
+    case postCleanupRetry
+  }
+
   // MARK: - Properties
+
+  /// The attempt that supplied the final article, or nil for site-specific recovery.
+  public let selectedPassNumber: Int?
+  /// How the final article was selected.
+  public let selectionReason: SelectionReason
+  /// Decisions outside an individual retry, including site-specific recovery.
+  public let documentSiteRuleDecisions: [SiteRuleDecision]
 
   /// One entry per pass of the extraction loop, in ascending order.
   public let passes: [PassAttempt]
@@ -220,6 +244,6 @@ public struct InspectionReport: Sendable {
   /// Final article snapshot after cleanup, before serialization.
   public let finalContentSnapshot: FinalContentSnapshot?
 
-  /// Intermediate snapshots captured during cleanup.
+  /// Preparation and final cleanup of the selected article only.
   public let cleanupSnapshots: [CleanupSnapshot]
 }

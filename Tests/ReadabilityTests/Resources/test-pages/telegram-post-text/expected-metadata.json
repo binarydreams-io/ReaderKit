@@ -1,9 +1,9 @@
 {
-  "title": "Telegram Widget",
-  "byline": "Funky Theresa",
+  "title": "Example feed",
+  "byline": "Sample channel",
   "dir": null,
-  "lang": null,
-  "excerpt": "Поиски купальника проходят так",
+  "lang": "en",
+  "excerpt": "A short post with a link.",
   "siteName": null,
   "publishedTime": null,
   "readerable": true

@@ -10,99 +10,48 @@ extension Readability {
   // MARK: - Title Extraction
 
   func extractTitle() throws -> String {
-    var curTitle = ""
-    var origTitle = ""
+    let title = try doc.title().trimmingCharacters(in: .whitespaces)
+    guard !title.isEmpty else { return try doc.select("h1").first()?.text().trimmingCharacters(in: .whitespaces) ?? "" }
 
-    origTitle = try doc.title().trimmingCharacters(in: .whitespaces)
-    curTitle = origTitle
-
-    if curTitle.isEmpty {
-      if let h1 = try doc.select("h1").first() {
-        return try h1.text().trimmingCharacters(in: .whitespaces)
-      }
-      return ""
+    let separators = title.matches(of: /\s[|\-–—\/>»]\s/)
+    let candidate: String
+    if let first = separators.first, let last = separators.last {
+      let prefix = String(title[..<last.range.lowerBound])
+      candidate = wordCount(prefix) >= 3 ? prefix : String(title[first.range.upperBound...])
+    } else if title.contains(": ") {
+      candidate = try titleAfterColon(title)
+    } else if !(15 ... 150).contains(title.count) {
+      let headings = try doc.select("h1")
+      candidate = try headings.count == 1 ? headings.first()?.text() ?? title : title
+    } else {
+      candidate = title
     }
 
-    var titleHadHierarchicalSeparators = false
-    let titleSeparators = "|\\-–—\\/»"
-    let separatorPattern = "\\s[\(titleSeparators)]\\s"
-
-    if let _ = origTitle.range(of: separatorPattern, options: .regularExpression) {
-      titleHadHierarchicalSeparators = origTitle.range(of: "\\s[\\/>»]\\s", options: .regularExpression) != nil
-
-      let regex = try NSRegularExpression(pattern: separatorPattern, options: [.caseInsensitive])
-      let matches = regex.matches(in: origTitle, options: [], range: NSRange(location: 0, length: origTitle.utf16.count))
-
-      // NSRegularExpression reports UTF-16 offsets; `Range(_:in:)` converts them to
-      // Character-based String.Index safely (String.index(_:offsetBy:) would
-      // misplace the split — or trap past endIndex — on titles with non-BMP
-      // characters such as emoji, since those take two UTF-16 units but one Character).
-      if let lastMatch = matches.last, let lastRange = Range(lastMatch.range, in: origTitle) {
-        curTitle = String(origTitle[..<lastRange.lowerBound])
-      }
-
-      if wordCount(curTitle) < 3 {
-        if let firstMatch = matches.first, let firstRange = Range(firstMatch.range, in: origTitle) {
-          curTitle = String(origTitle[firstRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-        }
-      }
-    } else if curTitle.contains(": ") {
-      let headings = try doc.select("h1, h2")
-      let trimmedTitle = curTitle.trimmingCharacters(in: .whitespaces)
-
-      var hasExactMatch = false
-      for heading in headings {
-        let headingText = try heading.text().trimmingCharacters(in: .whitespaces)
-        if headingText == trimmedTitle {
-          hasExactMatch = true
-          break
-        }
-      }
-
-      if !hasExactMatch {
-        if let lastColon = origTitle.lastIndex(of: ":") {
-          let afterColon = origTitle.index(after: lastColon)
-          curTitle = String(origTitle[afterColon...]).trimmingCharacters(in: .whitespaces)
-
-          if wordCount(curTitle) < 3 {
-            if let firstColon = origTitle.firstIndex(of: ":") {
-              let afterFirstColon = origTitle.index(after: firstColon)
-              curTitle = String(origTitle[afterFirstColon...]).trimmingCharacters(in: .whitespaces)
-            }
-          } else if let firstColon = origTitle.firstIndex(of: ":"),
-                    wordCount(String(origTitle[..<firstColon])) > 5
-          {
-            curTitle = origTitle
-          }
-        }
-      }
-    } else if curTitle.count > 150 || curTitle.count < 15 {
-      let hOnes = try doc.select("h1")
-      if hOnes.count == 1, let onlyH1 = hOnes.first() {
-        curTitle = try onlyH1.text()
-      }
+    let normalized = candidate.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    let words = wordCount(normalized)
+    if words > 4 {
+      return normalized
     }
-
-    curTitle = curTitle.trimmingCharacters(in: .whitespaces)
-      .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-
-    let curTitleWordCount = wordCount(curTitle)
-    if curTitleWordCount <= 4 {
-      if !titleHadHierarchicalSeparators {
-        curTitle = origTitle
-      } else {
-        let origWordCount = wordCount(origTitle.replacingOccurrences(of: separatorPattern, with: "", options: .regularExpression, range: nil))
-        if curTitleWordCount != origWordCount - 1 {
-          curTitle = origTitle
-        }
-      }
-    }
-
-    return curTitle.isEmpty ? origTitle : curTitle
+    // A short breadcrumb title can lose just one surrounding site name.
+    let hierarchical = title.firstMatch(of: /\s[\/>»]\s/) != nil
+    guard hierarchical, words > 0, words == wordCount(title) - separators.count - 1 else { return title }
+    return normalized
   }
 
-  private func wordCount(_ str: String) -> Int {
-    str.components(separatedBy: .whitespacesAndNewlines)
-      .count(where: { !$0.isEmpty })
+  private func titleAfterColon(_ title: String) throws -> String {
+    let headings = try doc.select("h1, h2")
+    if try headings.contains(where: { try $0.text().trimmingCharacters(in: .whitespaces) == title }) {
+      return title
+    }
+    guard let first = title.firstIndex(of: ":"), let last = title.lastIndex(of: ":") else { return title }
+    let suffix = String(title[title.index(after: last)...])
+    if wordCount(suffix) < 3 {
+      return String(title[title.index(after: first)...])
+    }
+    return wordCount(String(title[..<first])) > 5 ? title : suffix
+  }
+
+  private func wordCount(_ value: String) -> Int {
+    value.split(whereSeparator: \.isWhitespace).count
   }
 }

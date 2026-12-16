@@ -17,40 +17,15 @@ enum WebMDBylineRule: BylineSiteRule {
   static let id = "webmd-byline"
   static let hosts: [String]? = ["webmd.com"]
 
-  static func apply(byline: String?, sourceURL: URL?, document: Document) throws -> String? {
-    _ = sourceURL
+  static func apply(byline: String?, sourceURL _: URL?, document: Document) throws -> String? {
 
-    guard let authorContainer = try document.select("div.author_fmt").first(),
-          let authorLink = try authorContainer.select("a[rel=author]").first()
-    else {
-      return byline
-    }
+    guard let authorLink = try document.select("div.author_fmt a[rel=author]").first(),
+          let separator = try authorLink.nextElementSibling(), separator.tagName() == "br",
+          let text = separator.nextSibling() as? TextNode else { return byline }
 
-    let author = (try? authorLink.html())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard !author.isEmpty else { return byline }
-
-    let html = (try? authorContainer.html()) ?? ""
-    guard html.localizedCaseInsensitiveContains("WebMD Health News") else {
-      return byline
-    }
-
-    let pattern = #"</a>(\s*)<br\s*/?>([^<]+)"#
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-          let match = regex.firstMatch(in: html, options: [], range: NSRange(location: 0, length: html.utf16.count)),
-          let spacingRange = Range(match.range(at: 1), in: html),
-          let publicationRange = Range(match.range(at: 2), in: html)
-    else {
-      return byline
-    }
-
-    var spacing = String(html[spacingRange])
-    if spacing.isEmpty || !spacing.contains("\n") {
-      spacing = "\n"
-    }
-
-    let publication = String(html[publicationRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !publication.isEmpty else { return byline }
-
-    return "By \(author)\(spacing)\(publication)"
+    let author = try authorLink.text().trimmingCharacters(in: .whitespacesAndNewlines)
+    let publication = text.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !author.isEmpty, publication.localizedCaseInsensitiveContains("WebMD Health News") else { return byline }
+    return "By \(author)\n\(publication)"
   }
 }

@@ -17,11 +17,8 @@ enum OneA23GalleryShortArticleRule: ShortContentFallbackSiteRule {
   static func fallbackArticleContent(in document: Document, sourceURL: URL?) throws -> Element? {
     // `hosts` above already restricts dispatch to 1a23.com (and subdomains); only
     // the path shape still needs checking here.
-    guard isOneA23GalleryPath(sourceURL) else {
-      return nil
-    }
-
-    guard let entryContent = try document.select("div.entry-content").first(),
+    guard isOneA23GalleryPath(sourceURL),
+          let entryContent = try document.select("div.entry-content").first(),
           let featuredImage = try document.select("figure.wp-block-post-featured-image").first(),
           let leadingParagraph = firstMeaningfulParagraph(in: entryContent)
     else {

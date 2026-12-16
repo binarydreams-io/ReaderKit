@@ -10,15 +10,6 @@ import SwiftSoup
 /// Each is an intentional divergence; the doc comments explain the signal
 /// each one keys on.
 extension ArticleCleaner {
-  private func hasContainerIdentity(_ element: Element) -> Bool {
-    if !element.id().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return true
-    }
-    let className = ((try? element.className()) ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return !className.isEmpty
-  }
-
   /// Remove unwanted elements from article content
   func removeUnwantedElements(_ element: Element) throws {
     // Remove script and style tags
@@ -33,7 +24,7 @@ extension ArticleCleaner {
     try VisibilityRules.removeHiddenElements(from: element)
 
     // Remove share/social elements
-    try removeShareElements(element)
+    try rules.applyArticleCleanerRules(phase: .shareCleanup, to: element)
   }
 
   /// Remove explicit non-article wrappers frequently used for
@@ -61,7 +52,7 @@ extension ArticleCleaner {
       let text = ((try? DOMHelpers.getInnerText(container)) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
       let threshold = isSupplementalContainer ? 1200 : 500
-      let linkDensity = (try? getLinkDensity(container)) ?? 0
+      let linkDensity = (try? DOMHelpers.getLinkDensity(container)) ?? 0
 
       if isSupplementalContainer {
         // Supplemental modules are usually related-link rails.
@@ -72,7 +63,7 @@ extension ArticleCleaner {
       }
 
       if text.count <= threshold {
-        try SiteRuleRegistry.rescueFromNoContentContainer(container, sourceURL: sourceURL)
+        try rules.rescueFromNoContentContainer(container)
         try container.remove()
       }
     }
@@ -90,7 +81,7 @@ extension ArticleCleaner {
   /// this is a genuine cross-site generic signal, not a per-site hack; kept
   /// as English-only by design since translating a third-party widget's own
   /// UI copy isn't something this cleanup pass can generalize.
-  private func removeKnownWidgetElements(_ element: Element) throws {
+  private func removeVideoControls(_ element: Element) throws {
     // Video control label block that Mozilla output drops.
     for label in try element.select("span:matchesOwn(^\\s*Stream\\s+Type\\s*$)") {
       var current = label.parent()
@@ -127,8 +118,11 @@ extension ArticleCleaner {
         try candidate.remove()
       }
     }
+  }
 
-    try SiteRuleRegistry.applyUnwantedElementRules(to: element, context: siteRuleContext, sourceURL: sourceURL)
+  private func removeKnownWidgetElements(_ element: Element) throws {
+    try removeVideoControls(element)
+    try rules.applyArticleCleanerRules(phase: .unwantedElements, to: element)
     // Keep tab navigation shell, but drop embedded search forms.
     for nav in try element.select("nav") {
       let hasTablist = (try? nav.select("ul[role=tablist]").isEmpty()) == false
@@ -168,7 +162,7 @@ extension ArticleCleaner {
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
     guard text == "advertising" || text == "advertisement" else { return false }
-    return (try? candidate.select("img, picture, video, iframe, object, embed, figure").isEmpty()) != false
+    return !DOMHelpers.containsArticleMedia(candidate)
   }
 
   /// Remove compact, link-heavy metadata/action blocks that commonly appear
@@ -206,7 +200,7 @@ extension ArticleCleaner {
     if hasAncestorTag(div, tag: "table") {
       return false
     }
-    if (try? div.select("img, picture, figure, video, iframe, object, embed, table, pre, code, ul, ol, blockquote").isEmpty()) == false {
+    if (try? div.select(DOMHelpers.articleMediaSelector + ", table, pre, code, ul, ol, blockquote").isEmpty()) == false {
       return false
     }
 
@@ -225,7 +219,7 @@ extension ArticleCleaner {
       return false
     }
 
-    let linkDensity = try getLinkDensity(div)
+    let linkDensity = try DOMHelpers.getLinkDensity(div)
     return linkDensity >= 0.2
   }
 
@@ -239,7 +233,7 @@ extension ArticleCleaner {
         continue
       }
 
-      if (try? div.select("img, picture, figure, video, iframe, object, embed, table").isEmpty()) == false {
+      if (try? div.select(DOMHelpers.articleMediaSelector + ", table").isEmpty()) == false {
         continue
       }
 
@@ -251,7 +245,7 @@ extension ArticleCleaner {
     if hasAncestorTag(div, tag: "figure") || hasAncestorTag(div, tag: "table") {
       return false
     }
-    if (try? div.select("img, picture, figure, video, iframe, object, embed").isEmpty()) == false {
+    if DOMHelpers.containsArticleMedia(div) {
       return false
     }
 
@@ -278,7 +272,7 @@ extension ArticleCleaner {
     let listCount = try div.select("ul, ol").count
     let paragraphCount = try div.select("p").count
     let textLength = try DOMHelpers.getInnerText(div).count
-    let linkDensity = try getLinkDensity(div)
+    let linkDensity = try DOMHelpers.getLinkDensity(div)
 
     return linkCount >= 3 &&
       listCount >= 1 &&
@@ -324,19 +318,6 @@ extension ArticleCleaner {
     }
   }
 
-  /// See `WikipediaShortRoleNoteCalloutRule` — the "Main article:"/"See also:"
-  /// hatnote text this matches is English-Wikipedia-specific.
-  func removeShortRoleNoteCallouts(_ root: Element) throws {
-    let host = SiteRuleRegistry.resolveHost(sourceURL: sourceURL, document: root.ownerDocument())
-    guard WikipediaShortRoleNoteCalloutRule.appliesTo(host: host) else { return }
-    try WikipediaShortRoleNoteCalloutRule.apply(to: root, context: siteRuleContext)
-  }
-
-  /// Remove share/social elements from article content
-  func removeShareElements(_ element: Element) throws {
-    try SiteRuleRegistry.applyArticleCleanerRules(phase: .shareCleanup, to: element, context: siteRuleContext, sourceURL: sourceURL)
-  }
-
   func collapseSingleDivWrappers(_ root: Element) throws {
     let divs = try DOMHelpers.selectExcludingRoot("div", in: root)
     for div in divs.reversed() {
@@ -349,58 +330,17 @@ extension ArticleCleaner {
       {
         continue
       }
-      if hasContainerIdentity(div) {
+      if DOMHelpers.hasContainerIdentity(div) {
         continue
       }
-      guard hasSingleTagInsideElement(div, tag: "DIV"),
-            try getLinkDensity(div) < 0.25,
+      guard DOMTraversal.hasSingleTagInsideElement(div, tag: "DIV"),
+            try DOMHelpers.getLinkDensity(div) < 0.25,
             let child = div.children().first
       else {
         continue
       }
-      if let attributes = div.getAttributes() {
-        for attr in attributes {
-          let key = attr.getKey().lowercased()
-          if child.tagName().lowercased() == "p", key == "dir" {
-            continue
-          }
-          try child.attr(attr.getKey(), attr.getValue())
-        }
-      }
+      try DOMHelpers.copyAttributes(from: div, to: child)
       try div.replaceWith(child)
-    }
-  }
-
-  // MARK: - Header Cleaning
-
-  /// Merge div blocks whose direct paragraph children were split into many tiny fragments.
-  /// This commonly happens in print-info tails where inline spans are broken into
-  /// consecutive short paragraphs.
-  func mergeFragmentedParagraphDivs(_ element: Element) throws {
-    let divs = try element.select("div")
-    for div in divs.reversed() {
-      guard div.parent() != nil else { continue }
-      if (try? div.select("h1, h2, h3, h4, h5, h6, img, picture, figure, video, iframe, table, ul, ol").isEmpty()) == false {
-        continue
-      }
-
-      let children = div.children().array()
-      guard !children.isEmpty else { continue }
-      guard children.allSatisfy({ $0.tagName().lowercased() == "p" }) else { continue }
-
-      let paragraphs = children
-      guard paragraphs.count >= 4 else { continue }
-      guard DOMHelpers.looksLikeFragmentedParagraphs(paragraphs, requireProseStart: true) else { continue }
-
-      let doc = div.ownerDocument() ?? Document("")
-      let merged = try doc.createElement("p")
-      for paragraph in paragraphs {
-        while let first = paragraph.getChildNodes().first {
-          try merged.appendChild(first)
-        }
-        try paragraph.remove()
-      }
-      try div.appendChild(merged)
     }
   }
 

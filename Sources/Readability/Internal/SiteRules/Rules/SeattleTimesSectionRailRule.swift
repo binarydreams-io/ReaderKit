@@ -17,7 +17,7 @@ enum SeattleTimesSectionRailRule: ArticleCleanerSiteRule {
   static let id = "seattletimes-section-rail"
   static let hosts: [String]? = ["seattletimes.com"]
 
-  static func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for panel in try articleContent.select("div[data-section]").reversed() {
       guard panel.parent() != nil else { continue }
       if (try? panel.select("img, picture, figure, video, iframe, object, embed, table").isEmpty()) == false {
@@ -27,7 +27,7 @@ enum SeattleTimesSectionRailRule: ArticleCleanerSiteRule {
       let linkCount = try panel.select("a").count
       let text = ((try? DOMHelpers.getInnerText(panel)) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
-      let linkDensity = try context.getLinkDensity(panel)
+      let linkDensity = try DOMHelpers.getLinkDensity(panel)
       if listCount >= 1,
          linkCount >= 3,
          text.count <= 1200,

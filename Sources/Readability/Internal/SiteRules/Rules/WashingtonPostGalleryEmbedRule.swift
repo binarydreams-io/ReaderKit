@@ -22,15 +22,10 @@ enum WashingtonPostGalleryEmbedRule: ArticleCleanerSiteRule {
   static let id = "washingtonpost-gallery-embed"
   static let hosts: [String]? = nil
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
-    // Scald gallery widgets (and companion heading wrappers) are non-article chrome.
-    for gallery in try articleContent.select("[data-scald-gallery]") {
-      if let parent = gallery.parent(), parent.tagName().lowercased() == "div" {
-        try parent.remove()
-      } else {
-        try gallery.remove()
-      }
-    }
+  static func clean(_ articleContent: Element) throws {
+    // A CMS can put the widget directly between paragraphs or media.
+    // Generic wrapper cleanup can remove a div once it is truly empty.
+    try articleContent.select("[data-scald-gallery]").remove()
 
     // Washington Post gallery embeds are interactive chrome; Mozilla output drops them.
     try articleContent.select("div[id^=gallery-embed_]").remove()

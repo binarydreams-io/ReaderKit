@@ -3,11 +3,12 @@
 // Modified by Binary Dreams, LLC.
 
 import Foundation
+import Testing
 
-/// Utility for loading Mozilla test cases
+/// Loads article fixtures packaged with the test bundle.
 enum TestLoader {
   private struct CaseMetadata: Decodable {
-    let url: String
+    let url: URL
   }
 
   private static let expectedHTMLModificationNotices = [
@@ -16,14 +17,13 @@ enum TestLoader {
   ]
 
   struct TestCase {
-    let name: String
     let sourceHTML: String
     let expectedHTML: String
     let expectedMetadata: TestMetadata
     let sourceURL: URL?
   }
 
-  struct TestMetadata: Codable {
+  struct TestMetadata: Decodable {
     let title: String?
     let byline: String?
     let dir: String?
@@ -31,134 +31,34 @@ enum TestLoader {
     let excerpt: String?
     let siteName: String?
     let publishedTime: String?
-    let readerable: Bool?
-
-    enum CodingKeys: String, CodingKey {
-      case title
-      case byline
-      case dir
-      case lang
-      case excerpt
-      case siteName
-      case publishedTime
-      case readerable
-    }
   }
 
-  /// Get the resources directory for a specific test group.
-  private static func resourcesDirectory(for group: String) -> URL? {
-    // Try to find resources relative to the test executable
-    let fileManager = FileManager.default
+  static let widgetCases = ["telegram-post-photo", "telegram-post-text"]
 
-    // Get the directory of this source file
-    let thisFile = #file
-    let thisDir = URL(fileURLWithPath: thisFile).deletingLastPathComponent()
+  private static let directory = Bundle.module.url(forResource: "test-pages", withExtension: nil)
 
-    // Navigate to the selected Resources subdirectory.
-    let resourcesURL = thisDir
-      .appendingPathComponent("Resources")
-      .appendingPathComponent(group)
+  static let fixtures: [String] = {
+    guard let directory,
+          let children = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
+    return children.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+      .map(\.lastPathComponent).sorted()
+  }()
 
-    if fileManager.fileExists(atPath: resourcesURL.path) {
-      return resourcesURL
-    }
+  static func loadTestCase(named name: String) throws -> TestCase {
+    let page = try #require(directory).appendingPathComponent(name)
+    let decoder = JSONDecoder()
+    let source = try String(contentsOf: page.appendingPathComponent("source.html"), encoding: .utf8)
+    let expected = try String(contentsOf: page.appendingPathComponent("expected.html"), encoding: .utf8)
+    let metadata = try Data(contentsOf: page.appendingPathComponent("expected-metadata.json"))
+    let info = page.appendingPathComponent("meta.json")
+    let url = FileManager.default.fileExists(atPath: info.path) ? try decoder.decode(CaseMetadata.self, from: Data(contentsOf: info)).url : nil
 
-    // Fallback: try to find in current working directory
-    let cwd = fileManager.currentDirectoryPath
-    let cwdResources = URL(fileURLWithPath: cwd)
-      .appendingPathComponent("Tests")
-      .appendingPathComponent("ReadabilityTests")
-      .appendingPathComponent("Resources")
-      .appendingPathComponent(group)
-
-    if fileManager.fileExists(atPath: cwdResources.path) {
-      return cwdResources
-    }
-
-    return nil
-  }
-
-  /// Load all available test cases
-  static func loadAllTestCases() -> [TestCase] {
-    let testNames = [
-      "001",
-      "basic-tags-cleaning",
-      "remove-script-tags",
-      "replace-brs",
-      "replace-font-tags",
-      "remove-aria-hidden",
-      "style-tags-removal",
-      "normalize-spaces",
-      // Phase 3: Metadata extraction
-      "003-metadata-preferred",
-      "004-metadata-space-separated-properties",
-      "parsely-metadata",
-      "schema-org-context-object",
-      // Phase 4: Core scoring
-      "title-en-dash",
-      "title-and-h1-discrepancy",
-      "keep-images",
-      "keep-tabular-data",
-      // Phase 6.3: Conditional Cleaning
-      "clean-links",
-      "links-in-tables",
-      "social-buttons",
-      "article-author-tag",
-      "table-style-attributes",
-      "invalid-attributes",
-      // Phase 6.4: Hidden Node & Visibility Handling
-      "hidden-nodes",
-      "visibility-hidden"
-    ]
-    return testNames.compactMap { loadTestCase(named: $0) }
-  }
-
-  /// Load a specific test case
-  static func loadTestCase(named name: String, in group: String = "test-pages") -> TestCase? {
-    guard let resourcesURL = resourcesDirectory(for: group) else {
-      print("Failed to locate resources directory for group '\(group)'")
-      return nil
-    }
-
-    let testPageURL = resourcesURL.appendingPathComponent(name)
-
-    guard FileManager.default.fileExists(atPath: testPageURL.path) else {
-      print("Test case directory not found: \(testPageURL.path)")
-      return nil
-    }
-
-    do {
-      let sourceURL = testPageURL.appendingPathComponent("source.html")
-      let expectedURL = testPageURL.appendingPathComponent("expected.html")
-      let metadataURL = testPageURL.appendingPathComponent("expected-metadata.json")
-
-      let sourceHTML = try String(contentsOf: sourceURL, encoding: .utf8)
-      let expectedHTML = removingExpectedHTMLModificationNotice(
-        from: try String(contentsOf: expectedURL, encoding: .utf8)
-      )
-      let metadataData = try Data(contentsOf: metadataURL)
-      let metadata = try JSONDecoder().decode(TestMetadata.self, from: metadataData)
-      let caseMetaURL = testPageURL.appendingPathComponent("meta.json")
-      let sourcePageURL: URL? = if FileManager.default.fileExists(atPath: caseMetaURL.path),
-                                   let caseMetaData = try? Data(contentsOf: caseMetaURL),
-                                   let caseMetadata = try? JSONDecoder().decode(CaseMetadata.self, from: caseMetaData)
-      {
-        URL(string: caseMetadata.url.trimmingCharacters(in: .whitespacesAndNewlines))
-      } else {
-        nil
-      }
-
-      return TestCase(
-        name: name,
-        sourceHTML: sourceHTML,
-        expectedHTML: expectedHTML,
-        expectedMetadata: metadata,
-        sourceURL: sourcePageURL
-      )
-    } catch {
-      print("Failed to load test case '\(name)': \(error)")
-      return nil
-    }
+    return try TestCase(
+      sourceHTML: source,
+      expectedHTML: removingExpectedHTMLModificationNotice(from: expected),
+      expectedMetadata: decoder.decode(TestMetadata.self, from: metadata),
+      sourceURL: url
+    )
   }
 
   private static func removingExpectedHTMLModificationNotice(from html: String) -> String {

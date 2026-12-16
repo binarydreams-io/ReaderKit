@@ -4,80 +4,91 @@
 import Foundation
 import SwiftSoup
 
+/// Adjacent text nodes share one run of HTML whitespace. Delay a trailing
+/// space until there is text after it, preserving the original attributes.
+struct InlineText {
+  private var text = AttributedString()
+  private var pendingSpace: AttributeContainer?
+
+  mutating func append(_ source: String, attributes: AttributeContainer) {
+    var run = ""
+    var space = false
+    for scalar in source.unicodeScalars {
+      switch scalar.value {
+      case 9, 10, 12, 13, 32:
+        space = true
+      default:
+        if space {
+          if run.isEmpty {
+            pendingSpace = pendingSpace ?? attributes
+          } else {
+            run.append(" ")
+          }
+          space = false
+        }
+        run.unicodeScalars.append(scalar)
+      }
+    }
+    if !run.isEmpty {
+      if let pendingSpace, let last = text.characters.last, last != "\n" {
+        text.append(AttributedString(" ", attributes: pendingSpace))
+      }
+      pendingSpace = nil
+      text.append(AttributedString(run, attributes: attributes))
+    }
+    if space {
+      pendingSpace = pendingSpace ?? attributes
+    }
+  }
+
+  mutating func lineBreak() {
+    pendingSpace = nil
+    text.append(AttributedString("\n"))
+  }
+
+  mutating func flush(into blocks: inout [ArticleBlock], heading: Int?) {
+    defer { self = InlineText() }
+    guard !text.characters.isEmpty else { return }
+    blocks.append(heading.map { .heading(level: $0, text) } ?? .paragraph(text))
+  }
+}
+
 extension RichText {
-  /// Build an `AttributedString` from an element's inline children, applying
-  /// bold/italic/code intents and link attributes. Never uses NSAttributedString(html:).
-  func inlineText(of element: Element) throws -> AttributedString {
-    var result = AttributedString()
-    for node in element.getChildNodes() {
-      try appendInline(node, into: &result, intent: [], link: nil)
-    }
-    return trimmingWhitespace(result)
-  }
-
-  private func appendInline(
-    _ node: Node,
-    into result: inout AttributedString,
-    intent: InlinePresentationIntent,
-    link: URL?
-  ) throws {
-    if let textNode = node as? TextNode {
-      let text = collapseWhitespace(textNode.getWholeText())
-      guard !text.isEmpty else { return }
-      var container = AttributeContainer()
-      if !intent.isEmpty {
-        container.inlinePresentationIntent = intent
-      }
-      if let link {
-        container.link = link
-      }
-      result.append(AttributedString(text, attributes: container))
-      return
-    }
-
-    guard let element = node as? Element else { return }
-
+  func inlineAttributes(for element: Element, inheriting attributes: AttributeContainer) throws -> AttributeContainer {
+    var result = attributes
+    var intent = attributes.inlinePresentationIntent ?? []
     switch element.tagName().lowercased() {
-    case "br":
-      result.append(AttributedString("\n"))
-    case "strong", "b":
-      try appendChildren(of: element, into: &result, intent: intent.union(.stronglyEmphasized), link: link)
-    case "em", "i", "cite", "dfn", "var":
-      try appendChildren(of: element, into: &result, intent: intent.union(.emphasized), link: link)
-    case "code", "kbd", "samp", "tt":
-      try appendChildren(of: element, into: &result, intent: intent.union(.code), link: link)
-    case "a":
-      let href = ((try? element.absUrl("href")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let resolved = URL(string: href) ?? link
-      try appendChildren(of: element, into: &result, intent: intent, link: resolved)
-    default:
-      try appendChildren(of: element, into: &result, intent: intent, link: link)
+    case "strong", "b": intent.insert(.stronglyEmphasized)
+    case "em", "i", "cite", "dfn", "var": intent.insert(.emphasized)
+    case "code", "kbd", "samp", "tt": intent.insert(.code)
+    case "s", "del", "strike": intent.insert(.strikethrough)
+    case "a": result.link = try url(for: "href", in: element) ?? result.link
+    default: break
     }
+    if !intent.isEmpty {
+      result.inlinePresentationIntent = intent
+    }
+    return result
   }
 
-  private func appendChildren(
-    of element: Element,
-    into result: inout AttributedString,
-    intent: InlinePresentationIntent,
-    link: URL?
-  ) throws {
-    for child in element.getChildNodes() {
-      try appendInline(child, into: &result, intent: intent, link: link)
+  func codeBlock(in element: Element) throws -> ArticleBlock? {
+    var code = ""
+    func collect(_ node: Node) {
+      if let text = node as? TextNode {
+        code += text.getWholeText()
+      } else if let child = node as? Element {
+        if child.tagName().lowercased() == "br" {
+          code.append("\n")
+        }
+        for item in child.getChildNodes() {
+          collect(item)
+        }
+      }
     }
-  }
-
-  func collapseWhitespace(_ string: String) -> String {
-    string.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-  }
-
-  private func trimmingWhitespace(_ input: AttributedString) -> AttributedString {
-    var s = input
-    while let first = s.characters.first, first.isWhitespace {
-      s.removeSubrange(s.startIndex ..< s.characters.index(after: s.startIndex))
-    }
-    while let last = s.characters.last, last.isWhitespace {
-      s.removeSubrange(s.characters.index(before: s.endIndex) ..< s.endIndex)
-    }
-    return s
+    collect(element)
+    guard !code.isEmpty else { return nil }
+    let classes = try element.select("code").first()?.className() ?? element.className()
+    let language = classes.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("language-") && $0.count > 9 }
+    return .codeBlock(code: code, language: language.map { String($0.dropFirst(9)) })
   }
 }

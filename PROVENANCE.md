@@ -16,6 +16,10 @@ a fresh public history. The extraction excludes private repository metadata
 and private application fixtures. The repository separately includes selected
 Mozilla Readability fixtures described below.
 
+The shared media URL helpers in `Sources/ReaderKitMedia` are original MIT-licensed code.
+Historical dataset names in site-rule comments identify earlier observations.
+The repository includes the pages listed in the fixture manifest and synthetic tests.
+
 ## Mozilla Readability
 
 - Repository: `https://github.com/mozilla/readability`
@@ -26,6 +30,7 @@ Mozilla Readability fixtures described below.
 
 ReaderKit contains an adapted, non-line-for-line Swift implementation.
 It is not an official Mozilla product.
+ReaderKit also provides two original synthetic Telegram widget examples.
 The fixture manifest is in `Tests/ReadabilityTests/Resources/test-pages/PROVENANCE.md`.
 
 ## Neo Lee Swift Implementation
@@ -52,8 +57,8 @@ audit found no attributable code from it after the Neo Lee replacement.
 
 | Package | Requirement | Role | License |
 | --- | --- | --- | --- |
-| SwiftSoup | `2.11.2..<3.0.0` | HTML parsing and DOM operations | MIT |
-| Nuke | `13.0.4..<14.0.0` | Native image loading and caching | MIT |
+| SwiftSoup | `2.15.0..<3.0.0` | HTML parsing and DOM operations | MIT |
+| Nuke | `14.0.0..<15.0.0` | Native image loading and caching | MIT |
 
 Swift Package Manager fetches these dependencies. ReaderKit does not copy their source into this repository.
 ReaderKit preserves their MIT notices in `Licenses/SwiftSoup-MIT.txt` and

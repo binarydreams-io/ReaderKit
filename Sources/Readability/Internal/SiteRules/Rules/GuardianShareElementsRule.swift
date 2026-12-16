@@ -17,28 +17,13 @@ enum GuardianShareElementsRule: ArticleCleanerSiteRule {
   static let id = "guardian-share-elements"
   static let hosts: [String]? = nil
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     // Match share/social controls, but avoid media figures such as
     // Guardian "fig--has-shares" article images.
-    let candidates = try articleContent.select("[class*=share], [id*=share], [class*=sharedaddy], [id*=sharedaddy]")
+    let candidates = try articleContent.select("[class*=share], [id*=share]")
     for node in candidates.reversed() {
-      let identity = (
-        (((try? node.className()) ?? "") + " " + node.id())
-          .lowercased()
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-      )
-
-      let isShareControl = identity.range(
-        of: "(^|\\s|[-_])(share|sharedaddy)(\\s|[-_]|$)",
-        options: [.regularExpression]
-      ) != nil
-      if !isShareControl {
-        continue
-      }
-
-      if node.tagName().lowercased() == "figure" {
-        continue
-      }
+      guard DOMHelpers.isShareControl(DOMHelpers.getClassAndId(node)),
+            !DOMHelpers.containsArticleMedia(node) else { continue }
 
       let textLength = (try? DOMHelpers.getInnerText(node).count) ?? 0
       let paragraphCount = (try? node.select("p").count) ?? 0

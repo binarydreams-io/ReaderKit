@@ -29,12 +29,8 @@ extension ArticleCleaner {
       // and removed); the surviving clone was enqueued separately.
       guard isAttached(image, to: root),
             isFloatedInlineImage(image),
-            !hasAncestorTag(image, tag: "figure")
-      else {
-        continue
-      }
-
-      guard let host = nearestFloatedImageHost(for: image) else { continue }
+            !hasAncestorTag(image, tag: "figure"),
+            let host = nearestFloatedImageHost(for: image) else { continue }
       guard host.parent() != nil else {
         // Host is detached (e.g. the article root itself) — cannot promote;
         // strip the float style so the image renders as a plain block.

@@ -2,160 +2,179 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import ReaderKitMedia
 import SwiftSoup
 
 extension RichText {
-  private static let blockTags: Set<String> = [
-    "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote",
-    "pre", "figure", "picture", "img", "table", "hr", "iframe", "video",
-    "div", "section", "article", "main", "header", "footer", "aside", "figcaption"
-  ]
+  /// One buffer per paragraph/heading, shared by every nested inline element.
+  /// A block or an image flushes the buffer without losing the enclosing style.
+  func parseBlocks(in element: Element, attributes: AttributeContainer = .init(), heading: Int? = nil) throws -> [ArticleBlock] {
+    try parseNodes(element.getChildNodes()[...], attributes: attributes, heading: heading)
+  }
 
-  func parseBlocks(in element: Element) throws -> [ArticleBlock] {
+  private func parseNodes(_ nodes: ArraySlice<Node>, attributes: AttributeContainer, heading: Int? = nil) throws -> [ArticleBlock] {
     var blocks: [ArticleBlock] = []
-    for node in element.getChildNodes() {
-      if let textNode = node as? TextNode {
-        let text = collapseWhitespace(textNode.getWholeText())
-          .trimmingCharacters(in: .whitespaces)
-        if !text.isEmpty {
-          blocks.append(.paragraph(AttributedString(text)))
-        }
-        continue
+    var text = InlineText()
+
+    func visit(_ node: Node, style: AttributeContainer) throws {
+      try Task.checkCancellation()
+      if let leaf = node as? TextNode {
+        text.append(leaf.getWholeText(), attributes: style)
+        return
       }
-      guard let child = node as? Element else { continue }
-      try blocks.append(contentsOf: parseElement(child))
+      guard let child = node as? Element else { return }
+      let tag = child.tagName().lowercased()
+      switch tag {
+      case "br":
+        text.lineBreak()
+      case "script", "style", "template", "source":
+        break
+      case "p", "h1", "h2", "h3", "h4", "h5", "h6", "div", "section", "article", "main",
+           "header", "footer", "aside", "figcaption", "address", "dl", "dt", "dd", "details", "summary":
+        text.flush(into: &blocks, heading: heading)
+        let level = tag.count == 2 && tag.first == "h" ? Int(tag.dropFirst()) : nil
+        try blocks.append(contentsOf: parseBlocks(in: child, attributes: style, heading: level))
+      default:
+        if let content = try standaloneBlocks(child, tag: tag, attributes: style) {
+          guard !content.isEmpty else { return }
+          text.flush(into: &blocks, heading: heading)
+          blocks.append(contentsOf: content)
+          return
+        }
+        let inherited = try inlineAttributes(for: child, inheriting: style)
+        for descendant in child.getChildNodes() {
+          try visit(descendant, style: inherited)
+        }
+      }
     }
+
+    for node in nodes {
+      try visit(node, style: attributes)
+    }
+    text.flush(into: &blocks, heading: heading)
     return blocks
   }
 
-  private func parseElement(_ element: Element) throws -> [ArticleBlock] {
-    switch element.tagName().lowercased() {
-    case "h1", "h2", "h3", "h4", "h5", "h6":
-      let level = Int(element.tagName().dropFirst()) ?? 1
-      let text = try inlineText(of: element)
-      return text.characters.isEmpty ? [] : [.heading(level: level, text)]
-
-    case "p":
-      let text = try inlineText(of: element)
-      return text.characters.isEmpty ? [] : [.paragraph(text)]
-
-    case "hr":
-      return [.thematicBreak]
-
-    case "ul", "ol":
-      let items = try parseListItems(element)
-      return items.isEmpty ? [] : [.list(ordered: element.tagName().lowercased() == "ol", items: items)]
-
+  /// A nil result means the element is inline. An empty array means a
+  /// recognized block has no usable content, such as an image without a URL.
+  private func standaloneBlocks(_ element: Element, tag: String, attributes: AttributeContainer) throws -> [ArticleBlock]? {
+    let block: ArticleBlock?
+    switch tag {
+    case "figure": return try figureBlocks(element, attributes: attributes)
+    case "table": return try tableBlocks(element, attributes: attributes)
+    case "ul", "ol": return try listBlocks(element, ordered: tag == "ol", attributes: attributes)
+    case "hr": block = .thematicBreak
+    case "pre": block = try codeBlock(in: element)
+    case "img", "picture": block = try imageBlock(element, link: attributes.link)
+    case "iframe", "video", "object", "embed": block = try embedBlock(from: element)
     case "blockquote":
-      let inner: [ArticleBlock]
-      if try hasBlockLevelChild(element) {
-        inner = try parseBlocks(in: element)
-      } else {
-        let text = try inlineText(of: element)
-        inner = text.characters.isEmpty ? [] : [.paragraph(text)]
-      }
-      return inner.isEmpty ? [] : [.blockquote(inner)]
-
-    case "pre":
-      let code = try element.text()
-      return code.isEmpty ? [] : [.codeBlock(code: code, language: nil)]
-
-    case "img", "picture":
-      // `<picture>` wraps responsive `<source>`s plus a fallback `<img>`; pull
-      // the inner image out rather than dropping the whole element.
-      return try imageBlock(from: element).map { [$0] } ?? []
-
-    case "figure":
-      if let image = try imageBlock(from: element) {
-        return [image]
-      }
-      return try hasBlockLevelChild(element) ? parseBlocks(in: element) : []
-
-    case "figcaption":
-      return []
-
-    case "table":
-      return try parseTable(element).map { [$0] } ?? []
-
-    case "iframe", "video":
-      return try embedBlock(from: element).map { [$0] } ?? []
-
-    case "div", "section", "article", "main", "header", "footer", "aside":
-      if try hasBlockLevelChild(element) {
-        return try parseBlocks(in: element)
-      }
-      let text = try inlineText(of: element)
-      return text.characters.isEmpty ? [] : [.paragraph(text)]
-
-    default:
-      let text = try inlineText(of: element)
-      return text.characters.isEmpty ? [] : [.paragraph(text)]
+      let quote = try parseBlocks(in: element, attributes: attributes)
+      block = quote.isEmpty ? nil : .blockquote(quote)
+    default: return nil
     }
+    return block.map { [$0] } ?? []
   }
 
-  private func parseTable(_ table: Element) throws -> ArticleBlock? {
-    let rowElements = try table.select("tr").array()
-    guard !rowElements.isEmpty else { return nil }
-
-    var rows: [[AttributedString]] = []
-    var hasHeaderRow = false
-    for (index, tr) in rowElements.enumerated() {
-      let cells = tr.children().filter {
-        let tag = $0.tagName().lowercased()
-        return tag == "td" || tag == "th"
-      }
-      guard !cells.isEmpty else { continue }
-      if index == 0, cells.allSatisfy({ $0.tagName().lowercased() == "th" }) {
-        hasHeaderRow = true
-      }
-      try rows.append(cells.map { try inlineText(of: $0) })
-    }
-
-    guard !rows.isEmpty else { return nil }
-    return .table(ArticleTable(rows: rows, hasHeaderRow: hasHeaderRow))
-  }
-
-  private func imageBlock(from element: Element) throws -> ArticleBlock? {
-    let imgElement: Element? = element.tagName().lowercased() == "img"
-      ? element
-      : try element.select("img").first()
-    guard let img = imgElement else { return nil }
-
-    // absUrl resolves relative sources against the base URL; already-absolute
-    // sources (e.g. Readability's cleaned output) pass through unchanged.
-    let src = ((try? img.absUrl("src")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !src.isEmpty, let url = URL(string: src) else { return nil }
-
-    let alt = try? img.attr("alt")
-    let caption = try element.select("figcaption").first()?.text()
-
-    return .image(ArticleImage(
-      url: url,
-      altText: (alt?.isEmpty == false) ? alt : nil,
-      caption: (caption?.isEmpty == false) ? caption : nil
-    ))
-  }
-
-  private func parseListItems(_ list: Element) throws -> [[ArticleBlock]] {
+  /// Legacy HTML can put paragraphs and inline content directly inside a list.
+  /// Only actual items receive markers. Whitespace between items keeps them together.
+  private func listBlocks(_ list: Element, ordered: Bool, attributes: AttributeContainer) throws -> [ArticleBlock] {
+    let nodes = list.getChildNodes()
+    var start = nodes.startIndex
     var items: [[ArticleBlock]] = []
-    for li in list.children() where li.tagName().lowercased() == "li" {
-      var itemBlocks: [ArticleBlock] = []
-      if try hasBlockLevelChild(li) {
-        itemBlocks = try parseBlocks(in: li)
-      } else {
-        let text = try inlineText(of: li)
-        if !text.characters.isEmpty {
-          itemBlocks = [.paragraph(text)]
+    var result: [ArticleBlock] = []
+    func flushItems() {
+      guard !items.isEmpty else { return }
+      result.append(.list(ordered: ordered, items: items))
+      items = []
+    }
+    func appendInterveningContent(until end: Int) throws {
+      guard start < end else { return }
+      let content = try parseNodes(nodes[start ..< end], attributes: attributes)
+      if !content.isEmpty {
+        flushItems()
+        result.append(contentsOf: content)
+      }
+    }
+
+    for (index, node) in nodes.enumerated() {
+      guard let item = node as? Element, item.tagName() == "li" else { continue }
+      try appendInterveningContent(until: index)
+      let content = try parseBlocks(in: item, attributes: attributes)
+      if !content.isEmpty {
+        items.append(content)
+      }
+      start = index + 1
+    }
+    try appendInterveningContent(until: nodes.endIndex)
+    flushItems()
+    return result
+  }
+
+  private func figureBlocks(_ figure: Element, attributes: AttributeContainer) throws -> [ArticleBlock] {
+    let blocks = try parseBlocks(in: figure, attributes: attributes)
+    // A folded caption appears below its image. Preserve reading order
+    // and inline attributes in all other cases, including galleries.
+    guard blocks.count == 2, case let .image(image) = blocks[0], case let .paragraph(text) = blocks[1],
+          let caption = figure.children().first(where: { $0.tagName().lowercased() == "figcaption" }),
+          text.runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent == nil }),
+          try caption.text() == String(text.characters) else { return blocks }
+    return [.image(ArticleImage(url: image.url, altText: image.altText, caption: String(text.characters), linkURL: image.linkURL))]
+  }
+
+  private func imageBlock(_ element: Element, link: URL?) throws -> ArticleBlock? {
+    let picture = element.tagName().lowercased() == "picture"
+    let img = try picture ? element.select("img").first() : element
+    var source: URL?
+    if let img {
+      source = try url(for: "src", in: img) ?? responsiveImage(in: img)
+    }
+    if source == nil, picture {
+      for child in element.children() where child.tagName().lowercased() == "source" {
+        source = try responsiveImage(in: child)
+        if source != nil {
+          break
         }
       }
-      if !itemBlocks.isEmpty {
-        items.append(itemBlocks)
-      }
     }
-    return items
+    guard let source else { return nil }
+    let alt = try img?.attr("alt").trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return .image(ArticleImage(url: source, altText: alt.isEmpty ? nil : alt, linkURL: link))
   }
 
-  func hasBlockLevelChild(_ element: Element) throws -> Bool {
-    element.children().contains { Self.blockTags.contains($0.tagName().lowercased()) }
+  private func responsiveImage(in element: Element) throws -> URL? {
+    for source in try ImageSource.candidates(in: element.attr("srcset")) {
+      if let url = resolve(String(source.url), in: element) {
+        return url
+      }
+    }
+    return nil
+  }
+
+  private func tableBlocks(_ table: Element, attributes: AttributeContainer) throws -> [ArticleBlock] {
+    var blocks: [ArticleBlock] = []
+    var position = 0
+    var rows: [[[ArticleBlock]]] = []
+    var hasHeader = false
+    for child in table.children() {
+      let tag = child.tagName().lowercased()
+      if tag == "caption" {
+        try blocks.append(contentsOf: parseBlocks(in: child, attributes: attributes))
+        continue
+      }
+      let section = ["thead", "tbody", "tfoot"].contains(tag) ? child.children().array() : [child]
+      for row in section where row.tagName().lowercased() == "tr" {
+        let cells = row.children().filter { ["td", "th"].contains($0.tagName().lowercased()) }
+        guard !cells.isEmpty else { continue }
+        if rows.isEmpty {
+          position = blocks.count
+          hasHeader = cells.allSatisfy { $0.tagName().lowercased() == "th" }
+        }
+        try rows.append(cells.map { try parseBlocks(in: $0, attributes: attributes) })
+      }
+    }
+    if !rows.isEmpty {
+      blocks.insert(.table(ArticleTable(cellBlocks: rows, hasHeaderRow: hasHeader)), at: position)
+    }
+    return blocks
   }
 }

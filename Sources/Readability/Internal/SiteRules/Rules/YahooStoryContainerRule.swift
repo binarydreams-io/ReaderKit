@@ -17,11 +17,10 @@ enum YahooStoryContainerRule: ArticleCleanerSiteRule {
   static let id = "yahoo-story-container"
   static let hosts: [String]? = ["yahoo.com"]
 
-  static func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws {
-    guard let setNodeTag = context.setNodeTag else { return }
+  static func clean(_ articleContent: Element) throws {
 
     for section in try articleContent.select("section#mediacontentstory").array() {
-      let converted = try setNodeTag(section, "div")
+      let converted = try DOMHelpers.setNodeTag(section, newTag: "div")
       if try converted.attr("itemscope").isEmpty {
         try converted.attr("itemscope", "")
       }
@@ -35,23 +34,24 @@ enum YahooStoryContainerRule: ArticleCleanerSiteRule {
       try story.select("div.book > div.credit-bar").remove()
       try story.select("div.book > div.cover-wrap").remove()
 
-      for wrapper in try story.select("div.book > div.body, div.book").array() {
-        while let child = wrapper.getChildNodes().first {
-          try wrapper.before(child)
-        }
-        try wrapper.remove()
+      for wrapper in try story.select("div.book > div.body, div.book").reversed() {
+        try wrapper.unwrap()
       }
 
-      // Yahoo keeps a provider-only credit block before body meta tags.
-      // Mozilla fixture output drops this block.
-      for child in story.children().array() {
-        guard child.tagName().lowercased() == "div" else { continue }
-        let hasProviderLink = (try? child.select("a[data-ylk*=ltxt:GoodMorningAmeri], span.provider-name").isEmpty()) == false
-        let hasSchemaMeta = (try? child.select("meta[itemprop]").isEmpty()) == false
-        if hasProviderLink, !hasSchemaMeta {
+      for child in story.children().array() where child.tagName() == "div" {
+        if try isProviderCredit(child) {
           try child.remove()
         }
       }
     }
+  }
+
+  static func isProviderCredit(_ node: Element) throws -> Bool {
+    let selector = "a[data-ylk*='ltxt:GoodMorningAmeri'], a[href*='abcnews.go.com/GMA/'], span.provider-name"
+    guard let credit = try node.select(selector).first(),
+          try node.select("meta[itemprop]").isEmpty(),
+          !DOMHelpers.containsArticleMedia(node) else { return false }
+    let label = try credit.text()
+    return try !label.isEmpty && node.text() == label
   }
 }

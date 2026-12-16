@@ -57,23 +57,31 @@ public struct ReadabilityResult: Sendable {
 }
 
 extension ReadabilityResult {
-  /// The publication time parsed as an ISO 8601 date or date-time.
+  /// Parses the publication time on each access.
   ///
-  /// The value is `nil` when `publishedTime` is absent or uses a different format.
+  /// Accepts a calendar date (midnight UTC) or an ISO 8601 date-time with
+  /// seconds, an optional fraction and a time zone. Returns `nil` for invalid
+  /// dates and for times without a zone. The original string is unchanged.
   public var publishedDate: Date? {
-    guard let publishedTime = publishedTime?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+    Self.parsePublishedTime(publishedTime)
+  }
+
+  static func parsePublishedTime(_ publishedTime: String?) -> Date? {
+    guard let value = publishedTime?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+
+    // Foundation accepts prefixes and normalizes dates such as February 31.
+    let day = String(value.prefix(10))
+    let calendarDate = Date.ISO8601FormatStyle().year().month().day()
+    guard let date = try? calendarDate.parse(day), calendarDate.format(date) == day else { return nil }
+    if value == day {
+      return date
+    }
+
+    let time = value.dropFirst(10)
+    guard time.wholeMatch(of: /T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])/) != nil else {
       return nil
     }
-    let styles: [Date.ISO8601FormatStyle] = [
-      .iso8601,
-      Date.ISO8601FormatStyle(includingFractionalSeconds: true),
-      Date.ISO8601FormatStyle().year().month().day()
-    ]
-    for style in styles {
-      if let date = try? style.parse(publishedTime) {
-        return date
-      }
-    }
-    return nil
+    let timestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: time.contains("."))
+    return try? timestamp.parse(value)
   }
 }

@@ -7,266 +7,149 @@ import SwiftSoup
 
 extension Readability {
 
-  // MARK: - Metadata Extraction
-
-  /// Extract metadata from various sources (meta tags, JSON-LD, etc.)
-  func extractMetadata() throws -> Metadata {
-    var metadata = Metadata()
-
-    func nonEmpty(_ value: String?) -> String? {
-      guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !trimmed.isEmpty
-      else {
-        return nil
-      }
-      return trimmed
-    }
-
-    if options.parsesJSONLD {
-      let jsonldMetadata = try extractJSONLDMetadata()
-      metadata.title = jsonldMetadata.title
-      metadata.byline = jsonldMetadata.byline
-      metadata.excerpt = jsonldMetadata.excerpt
-      metadata.siteName = jsonldMetadata.siteName
-      metadata.publishedTime = jsonldMetadata.publishedTime
-    }
-
-    // Extract from meta tags
-    let metaMetadata = try extractMetaMetadata()
-    metadata.title = nonEmpty(metadata.title) ?? nonEmpty(metaMetadata.title)
-    metadata.byline = nonEmpty(metadata.byline) ?? nonEmpty(metaMetadata.byline)
-    metadata.excerpt = nonEmpty(metadata.excerpt) ?? nonEmpty(metaMetadata.excerpt)
-    metadata.siteName = nonEmpty(metadata.siteName) ?? nonEmpty(metaMetadata.siteName)
-    metadata.publishedTime = nonEmpty(metadata.publishedTime) ?? nonEmpty(metaMetadata.publishedTime)
-
-    return metadata
+  private static func nonempty(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+    return trimmed
   }
 
-  /// Recognized meta name/property keys (bare or namespaced, e.g. `og:title`).
-  /// Compiled once — this previously recompiled on every meta tag encountered.
-  private static let metaPropertyKeyRegex: NSRegularExpression = {
-    let pattern = "^\\s*(?:(dc|dcterm|og|twitter|parsely|weibo:(article|webpage))\\s*[-\\.:]\\s*)?(author|creator|pub-date|description|title|site_name)\\s*$"
-    // Safe to force-try: fixed literal pattern known to compile.
-    return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-  }()
-
-  private func extractMetaMetadata() throws -> Metadata {
-    var metadata = Metadata()
-    let sourceURL = detectSourceURL()
-
-    var values: [String: String] = [:]
-    let metas = try doc.select("meta")
-
-    for meta in metas {
-      let property = (try? meta.attr("property"))?.lowercased() ?? ""
-      let name = (try? meta.attr("name"))?.lowercased() ?? ""
-      let content = (try? meta.attr("content")) ?? ""
-
-      func shouldStore(key: String, fromProperty: Bool) -> Bool {
-        // Keep `author` from `name=author`, but ignore bare `property=author`
-        // which is noisy on several real-world pages.
-        if key == "author", fromProperty {
-          return false
-        }
-        return true
-      }
-
-      let propertyKeys = property.isEmpty ? [] : property.split(separator: " ").map(String.init)
-      let nameKeys = name.isEmpty ? [] : [name]
-
-      for key in propertyKeys {
-        let normalizedKey = canonicalMetaKey(key)
-        guard shouldStore(key: normalizedKey, fromProperty: true) else { continue }
-        // Check if key matches the pattern OR is article:published_time
-        let isArticlePublishedTime = normalizedKey == "article:published_time"
-        let isArticleAuthor = normalizedKey == "article:author" || normalizedKey == "og:article:author"
-        let range = NSRange(location: 0, length: normalizedKey.utf16.count)
-        if Self.metaPropertyKeyRegex.firstMatch(in: normalizedKey, options: [], range: range) != nil || isArticlePublishedTime || isArticleAuthor,
-           !content.isEmpty
-        {
-          values[normalizedKey] = content
-        }
-      }
-
-      for key in nameKeys {
-        let normalizedKey = canonicalMetaKey(key)
-        guard shouldStore(key: normalizedKey, fromProperty: false) else { continue }
-        let isArticlePublishedTime = normalizedKey == "article:published_time"
-        let isArticleAuthor = normalizedKey == "article:author" || normalizedKey == "og:article:author"
-        let range = NSRange(location: 0, length: normalizedKey.utf16.count)
-        if Self.metaPropertyKeyRegex.firstMatch(in: normalizedKey, options: [], range: range) != nil || isArticlePublishedTime || isArticleAuthor,
-           !content.isEmpty
-        {
-          values[normalizedKey] = content
-        }
-      }
-    }
-
-    // Extract title
-    metadata.title = values["dc:title"] ??
-      values["dcterm:title"] ??
-      values["og:title"] ??
-      values["twitter:title"] ??
-      values["parsely-title"] ??
-      values["title"]
-    if let title = metadata.title {
-      metadata.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    // Extract byline
-    let metaByline = values["dc:creator"] ??
-      values["dcterm:creator"] ??
-      values["author"]
-    let socialByline = values["parsely-author"] ??
-      values["weibo:article:author"] ??
-      values["weibo:webpage:author"]
-    let ogByline = values["article:author"] ??
-      values["og:article:author"] ??
-      values["twitter:creator"] ??
-      values["og:author"]
-    metadata.byline = metaByline ?? socialByline ?? ogByline
-    metadata.byline = try SiteRuleRegistry.applyMetadataBylineRules(
-      metadata.byline,
-      sourceURL: sourceURL,
-      document: doc
+  func extractMetadata(rules: SiteRuleRegistry) throws -> Metadata {
+    let tags = try extractMetaMetadata(rules: rules)
+    guard options.parsesJSONLD, let article = try jsonLDArticle() else { return tags }
+    let publisher = Self.nonempty((article["publisher"] as? [String: Any])?["name"] as? String)
+    // Wikimedia puts its short description in the headline.
+    let name = publisher?.lowercased().contains("wikimedia foundation") == true
+      ? Self.nonempty(article["name"] as? String) : nil
+    return Metadata(
+      title: name ?? Self.nonempty(article["headline"] as? String) ?? tags.title,
+      byline: extractAuthorFromJSONLD(article["author"]) ?? tags.byline,
+      excerpt: try decodedDescription(article["description"] as? String) ?? tags.excerpt,
+      siteName: publisher ?? tags.siteName,
+      publishedTime: Self.nonempty(article["datePublished"] as? String) ?? tags.publishedTime
     )
+  }
 
-    if var byline = metadata.byline {
-      byline = byline.trimmingCharacters(in: .whitespaces)
-      if byline.lowercased().hasPrefix("by ") {
-        byline = String(byline.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+  /// Ordered keys are also the allowlist. Bare property=author is noisy,
+  /// whereas name=author is a standard source for the article byline.
+  private enum Field: CaseIterable {
+    case title, byline, excerpt, site, published
+
+    var keys: [String] {
+      switch self {
+      case .title:
+        ["dc:title", "dcterm:title", "og:title", "twitter:title", "parsely-title", "title"]
+      case .byline:
+        [
+          "dc:creator", "dcterm:creator", "author", "parsely-author", "weibo:article:author",
+          "weibo:webpage:author", "article:author", "og:article:author", "twitter:creator", "og:author"
+        ]
+      case .excerpt:
+        [
+          "dc:description", "dcterm:description", "og:description", "weibo:article:description",
+          "weibo:webpage:description", "description", "twitter:description"
+        ]
+      case .site: ["og:site_name", "twitter:site", "dc:publisher", "dcterm:publisher"]
+      case .published: ["article:published_time", "parsely-pub-date"]
       }
-      metadata.byline = byline
     }
 
-    // Extract excerpt
-    metadata.excerpt = values["dc:description"] ??
-      values["dcterm:description"] ??
-      values["og:description"] ??
-      values["weibo:article:description"] ??
-      values["weibo:webpage:description"] ??
-      values["description"] ??
-      values["twitter:description"]
+    static let recognized = Set(allCases.flatMap(\.keys))
+  }
 
-    // Extract site name
-    metadata.siteName = values["og:site_name"] ??
-      values["twitter:site"] ??
-      values["dc:publisher"] ??
-      values["dcterm:publisher"]
-
-    // Extract published time
-    metadata.publishedTime = values["article:published_time"] ??
-      values["parsely-pub-date"]
-
-    // Clean up excerpt
-    if var excerpt = metadata.excerpt {
-      excerpt = excerpt.trimmingCharacters(in: .whitespaces)
-      excerpt = excerpt.replacingOccurrences(of: "&quot;", with: "\"")
-        .replacingOccurrences(of: "&amp;", with: "&")
-        .replacingOccurrences(of: "&lt;", with: "<")
-        .replacingOccurrences(of: "&gt;", with: ">")
-        .replacingOccurrences(of: "&#39;", with: "'")
-        .replacingOccurrences(of: "&apos;", with: "'")
-      metadata.excerpt = excerpt
+  private func extractMetaMetadata(rules: SiteRuleRegistry) throws -> Metadata {
+    var values: [String: String] = [:]
+    // Looking up [content] would index all attributes in the document,
+    // including large SVG path data unrelated to metadata.
+    for meta in try doc.getElementsByTag("meta") {
+      guard let content = try Self.nonempty(meta.attr("content")) else { continue }
+      for attribute in ["property", "name"] where meta.hasAttr(attribute) {
+        let raw = try meta.attr(attribute)
+        let keys = attribute == "property" ? raw.split(whereSeparator: \.isWhitespace) : [raw[...]]
+        for key in keys {
+          let normalized = canonicalMetaKey(String(key))
+          guard Field.recognized.contains(normalized), normalized != "author" || attribute == "name" else { continue }
+          values[normalized] = content
+        }
+      }
     }
 
-    return metadata
+    func value(_ field: Field) -> String? {
+      field.keys.lazy.compactMap { values[$0] }.first
+    }
+
+    var byline = try rules.applyMetadataBylineRules(value(.byline), document: doc)
+    if let author = byline, author.lowercased().hasPrefix("by ") {
+      byline = String(author.dropFirst(3))
+    }
+    return Metadata(
+      title: value(.title),
+      byline: Self.nonempty(byline),
+      excerpt: try decodedDescription(value(.excerpt)),
+      siteName: value(.site),
+      publishedTime: value(.published)
+    )
+  }
+
+  private func decodedDescription(_ value: String?) throws -> String? {
+    guard let source = Self.nonempty(value) else { return nil }
+    return try Parser.unescapeEntities(source, false).replacingOccurrences(of: "\u{0}", with: "\u{fffd}")
   }
 
   private func canonicalMetaKey(_ raw: String) -> String {
-    var key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if key.hasPrefix("dc.") {
-      key = "dc:" + key.dropFirst(3)
-    } else if key.hasPrefix("dcterm.") {
-      key = "dcterm:" + key.dropFirst(7)
-    } else if key.hasPrefix("dcterms.") {
-      key = "dcterm:" + key.dropFirst(8)
+      return "dc:" + key.dropFirst(3)
+    }
+    for prefix in ["dcterm.", "dcterms.", "dcterms:"] where key.hasPrefix(prefix) {
+      return "dcterm:" + key.dropFirst(prefix.count)
     }
     return key
   }
 
-  private func extractJSONLDMetadata() throws -> Metadata {
-    var metadata = Metadata()
+  private static let articleTypes = Set(Configuration.jsonLdArticleTypes.map { $0.lowercased() })
 
-    var scripts = try doc.select("script[type=\"application/ld+json\"]")
-    if scripts.isEmpty {
-      scripts = try doc.select("script[type='application/ld+json']")
-    }
+  private static func articleRank(_ type: Any?) -> Int? {
+    let types = type as? [String] ?? [type as? String ?? ""]
+    return types.compactMap { name -> Int? in
+      guard let suffix = name.split(separator: "/").last else { return nil }
+      switch suffix.lowercased() {
+      case "newsarticle": return 0
+      case "article": return 1
+      case "webpage": return 3
+      case let kind where articleTypes.contains(kind): return 2
+      default: return nil
+      }
+    }.min()
+  }
 
-    var jsonldObjects: [[String: Any]] = []
-
-    for script in scripts {
-      guard let jsonText = try? script.html() else { continue }
-
-      let cleanedText = jsonText
-        .replacingOccurrences(of: "<![CDATA[", with: "")
-        .replacingOccurrences(of: "]]>", with: "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-
-      guard !cleanedText.isEmpty,
-            let data = cleanedText.data(using: .utf8) else { continue }
-
-      do {
-        if let jsonObject = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-          jsonldObjects.append(jsonObject)
-        } else if let jsonArray = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-          jsonldObjects.append(contentsOf: jsonArray)
+  private func jsonLDArticle() throws -> [String: Any]? {
+    var best: [String: Any]?
+    var bestRank = Int.max
+    func visit(_ json: Any) {
+      if let array = json as? [Any] {
+        for entry in array {
+          visit(entry)
         }
-      } catch {
-        continue
+      } else if let object = json as? [String: Any] {
+        if let rank = Self.articleRank(object["@type"]), rank < bestRank {
+          best = object
+          bestRank = rank
+        }
+        if let graph = object["@graph"] {
+          visit(graph)
+        }
       }
     }
-
-    let preferredTypes = ["NewsArticle", "Article", "WebPage", "BlogPosting"]
-    var selectedObject: [String: Any]?
-
-    for type in preferredTypes {
-      if let match = jsonldObjects.first(where: { ($0["@type"] as? String)?.lowercased() == type.lowercased() }) {
-        selectedObject = match
+    for script in try doc.getElementsByTag("script") {
+      let type = try script.attr("type").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard type.lowercased() == "application/ld+json" else { continue }
+      let text = try script.html().replacingOccurrences(of: "<![CDATA[", with: "").replacingOccurrences(of: "]]>", with: "")
+      guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { continue }
+      visit(json)
+      if bestRank == 0 {
         break
       }
     }
-
-    if selectedObject == nil, !jsonldObjects.isEmpty {
-      selectedObject = jsonldObjects.first
-    }
-
-    guard let jsonld = selectedObject else {
-      return metadata
-    }
-
-    let publisherName = ((jsonld["publisher"] as? [String: Any])?["name"] as? String)?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    let jsonldName = (jsonld["name"] as? String)?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    let jsonldHeadline = (jsonld["headline"] as? String)?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-
-    if let name = jsonldName, !name.isEmpty,
-       let publisherName, publisherName.lowercased().contains("wikimedia foundation")
-    {
-      // Wikimedia pages often store shortdescription in `headline`.
-      // Prefer the page `name` to align with Mozilla parity fixtures.
-      metadata.title = name
-    } else if let headline = jsonldHeadline, !headline.isEmpty {
-      metadata.title = headline
-    }
-
-    if let description = jsonld["description"] as? String {
-      metadata.excerpt = description
-    }
-
-    if let datePublished = jsonld["datePublished"] as? String {
-      metadata.publishedTime = datePublished
-    }
-
-    metadata.byline = extractAuthorFromJSONLD(jsonld["author"])
-
-    if let publisherName, !publisherName.isEmpty {
-      metadata.siteName = publisherName
-    }
-
-    return metadata
+    return best
   }
 
   func isLowQualityMetadataByline(_ byline: String) -> Bool {
@@ -294,39 +177,15 @@ extension Readability {
     }
 
     if let authorString = author as? String {
-      return authorString
+      return Self.nonempty(authorString)
     }
 
     if let authorObject = author as? [String: Any],
        let name = authorObject["name"] as? String
     {
-      return name
+      return Self.nonempty(name)
     }
 
-    return nil
-  }
-
-  func detectSourceURL() -> URL? {
-    if let canonicalHref = try? doc.select("link[rel=canonical]").first()?.attr("href"),
-       let canonical = canonicalHref.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
-       !canonical.isEmpty,
-       let url = URL(string: canonical)
-    {
-      return url
-    }
-
-    if let ogURL = try? doc.select("meta[property=og:url]").first()?.attr("content"),
-       let ogURLTrimmed = ogURL.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
-       !ogURLTrimmed.isEmpty,
-       let url = URL(string: ogURLTrimmed)
-    {
-      return url
-    }
-
-    let location = doc.location().trimmingCharacters(in: .whitespacesAndNewlines)
-    if !location.isEmpty, let url = URL(string: location) {
-      return url
-    }
     return nil
   }
 }

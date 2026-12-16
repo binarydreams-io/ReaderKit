@@ -8,7 +8,7 @@ import SwiftSoup
 /// Merges sibling content into the article content
 /// Implements Mozilla Readability.js sibling merging logic
 final class SiblingMerger {
-  private struct SiblingEvaluation {
+  struct Evaluation {
     let shouldAppend: Bool
     let score: Double
     let bonus: Double
@@ -17,25 +17,17 @@ final class SiblingMerger {
     let siteRuleDecisionID: String?
   }
 
-  private struct LeadingAssociatedContent {
-    let elements: [Element]
-    let consumedSiblingIDs: Set<ObjectIdentifier>
-  }
-
-  private let options: ReadabilityOptions
   private let scoringManager: NodeScoringManager
   private let inspectionContext: InspectionContext?
-  private let sourceURL: URL?
+  private let rules: SiteRuleRegistry
 
   init(
-    options: ReadabilityOptions,
     scoringManager: NodeScoringManager,
-    sourceURL: URL? = nil,
+    rules: SiteRuleRegistry = SiteRuleRegistry(),
     inspectionContext: InspectionContext? = nil
   ) {
-    self.options = options
     self.scoringManager = scoringManager
-    self.sourceURL = sourceURL
+    self.rules = rules
     self.inspectionContext = inspectionContext
   }
 
@@ -74,50 +66,36 @@ final class SiblingMerger {
     // Get top candidate's class name for bonus calculation
     let topCandidateClassName = (try? topCandidate.className()) ?? ""
 
-    let leadingAssociatedContent = try collectLeadingAssociatedContent(
-      from: siblings,
-      before: topCandidate,
-      in: doc,
-      topCandidateClassName: topCandidateClassName,
-      threshold: siblingScoreThreshold
-    )
-
+    var leading: [Element] = []
+    var beforeTopCandidate = true
     for sibling in siblings {
-      if leadingAssociatedContent.consumedSiblingIDs.contains(ObjectIdentifier(sibling)) {
-        continue
+      if sibling === topCandidate {
+        beforeTopCandidate = false
       }
-
       let evaluation = try evaluateSiblingDecision(
-        sibling,
-        topCandidate: topCandidate,
-        topCandidateClassName: topCandidateClassName,
+        sibling, topCandidate: topCandidate, topCandidateClassName: topCandidateClassName,
         threshold: siblingScoreThreshold
       )
-
-      inspectionContext?.recordSiblingDecision(
-        sibling: sibling,
-        score: evaluation.score,
-        bonus: evaluation.bonus,
-        threshold: siblingScoreThreshold,
-        visible: evaluation.visible,
-        decision: evaluation.shouldAppend ? "append" : "skip",
-        reason: evaluation.reason,
-        siteRuleDecisionID: evaluation.siteRuleDecisionID
-      )
-
-      if evaluation.shouldAppend {
-        // Alter tag if needed (convert to DIV unless in exceptions)
-        let alteredSibling = try alterToDivIfNeeded(sibling, in: doc)
-
-        // Apply extracted leading associated content without mutating the source DOM.
-        if sibling === topCandidate, !leadingAssociatedContent.elements.isEmpty {
-          for prepend in leadingAssociatedContent.elements.reversed() {
-            try alteredSibling.prependChild(prepend)
-          }
-        }
-
-        try articleContent.appendChild(alteredSibling)
+      // A ranked section keeps all its prose. Only extract media from
+      // wrappers that would otherwise be skipped before the main article.
+      if beforeTopCandidate, !evaluation.shouldAppend, evaluation.visible, evaluation.siteRuleDecisionID == nil,
+         let extraction = try rules.siblingExtraction(sibling)
+      {
+        inspectionContext?.recordSiblingDecision(
+          sibling, evaluation: evaluation, threshold: siblingScoreThreshold, extractionID: extraction.ruleID
+        )
+        leading.append(try DOMHelpers.cloneElement(extraction.element, in: doc))
+        continue
       }
+      inspectionContext?.recordSiblingDecision(sibling, evaluation: evaluation, threshold: siblingScoreThreshold)
+      guard evaluation.shouldAppend else { continue }
+      let content = try alterToDivIfNeeded(sibling, in: doc)
+      if sibling === topCandidate {
+        for element in leading.reversed() {
+          try content.prependChild(element)
+        }
+      }
+      try articleContent.appendChild(content)
     }
 
     let hasRTLDirectionInContext = hasRTLDirection(from: topCandidate)
@@ -136,184 +114,47 @@ final class SiblingMerger {
     topCandidate: Element,
     topCandidateClassName: String,
     threshold: Double
-  ) throws -> SiblingEvaluation {
-    let siblingScore = scoringManager.getContentScore(for: sibling)
-    let contentBonus = siblingClassBonus(
-      for: sibling,
-      topCandidate: topCandidate,
-      topCandidateClassName: topCandidateClassName
+  ) throws -> Evaluation {
+    let score = scoringManager.getContentScore(for: sibling)
+    let bonus = siblingClassBonus(
+      for: sibling, topCandidate: topCandidate, topCandidateClassName: topCandidateClassName
     )
+    let visible = sibling === topCandidate || DOMHelpers.isProbablyVisible(sibling)
+    func decision(_ include: Bool, _ reason: String, ruleID: String? = nil) -> Evaluation {
+      Evaluation(shouldAppend: include, score: score, bonus: bonus, visible: visible, reason: reason, siteRuleDecisionID: ruleID)
+    }
 
-    // Always append the top candidate itself
     if sibling === topCandidate {
-      return SiblingEvaluation(
-        shouldAppend: true,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: true,
-        reason: "top-candidate",
-        siteRuleDecisionID: nil
-      )
+      return decision(true, "top-candidate")
+    }
+    guard visible else { return decision(false, "invisible") }
+    let site = try rules.siblingInclusionDecision(sibling, topCandidate: topCandidate)
+    if let site, !site.include {
+      return decision(false, "site-rule-exclude", ruleID: site.ruleID)
+    }
+    if score + bonus >= threshold {
+      return decision(true, "score-threshold")
     }
 
-    let visible = DOMHelpers.isProbablyVisible(sibling)
-    if !visible {
-      return SiblingEvaluation(
-        shouldAppend: false,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: false,
-        reason: "invisible",
-        siteRuleDecisionID: nil
-      )
+    let tag = sibling.tagName().lowercased()
+    if tag == "p" {
+      let reason = try paragraphDecisionReason(sibling)
+      return decision(reason != nil, reason ?? "paragraph-rejected")
     }
-
-    let siteRuleDecision = try SiteRuleRegistry.siblingInclusionDecision(
-      sibling,
-      topCandidate: topCandidate,
-      sourceURL: sourceURL,
-      inspectionContext: inspectionContext
-    )
-
-    // Site rules can explicitly reject a sibling before score-based
-    // inclusion. This is needed for high-scoring site chrome that is a
-    // direct sibling of a narrow, image-heavy content candidate.
-    if let siteRuleDecision, !siteRuleDecision.include {
-      return SiblingEvaluation(
-        shouldAppend: false,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: true,
-        reason: "site-rule-exclude",
-        siteRuleDecisionID: siteRuleDecision.ruleID
-      )
+    if tag == "br", try sibling.nextElementSibling() == nil {
+      return decision(true, "trailing-br")
     }
-
-    // Check if sibling has a score above threshold
-    if siblingScore + contentBonus >= threshold {
-      return SiblingEvaluation(
-        shouldAppend: true,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: true,
-        reason: "score-threshold",
-        siteRuleDecisionID: nil
-      )
+    if let site {
+      return decision(true, "site-rule-include", ruleID: site.ruleID)
     }
-
-    // Special handling for P tags
-    if sibling.tagName().uppercased() == "P" {
-      let paragraphReason = try paragraphDecisionReason(sibling)
-      return SiblingEvaluation(
-        shouldAppend: paragraphReason != nil,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: true,
-        reason: paragraphReason ?? "paragraph-rejected",
-        siteRuleDecisionID: nil
-      )
-    }
-
-    // Preserve trailing BR nodes that follow included content.
-    if sibling.tagName().uppercased() == "BR", (try? sibling.nextElementSibling()) == nil {
-      return SiblingEvaluation(
-        shouldAppend: true,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: true,
-        reason: "trailing-br",
-        siteRuleDecisionID: nil
-      )
-    }
-
-    // Check site rules for explicit sibling inclusion (e.g. WordPress featured image).
-    if let siteRuleDecision, siteRuleDecision.include {
-      return SiblingEvaluation(
-        shouldAppend: true,
-        score: siblingScore,
-        bonus: contentBonus,
-        visible: true,
-        reason: "site-rule-include",
-        siteRuleDecisionID: siteRuleDecision.ruleID
-      )
-    }
-
-    return SiblingEvaluation(
-      shouldAppend: false,
-      score: siblingScore,
-      bonus: contentBonus,
-      visible: true,
-      reason: "rejected",
-      siteRuleDecisionID: nil
-    )
-  }
-
-  private func collectLeadingAssociatedContent(
-    from siblings: Elements,
-    before topCandidate: Element,
-    in doc: Document,
-    topCandidateClassName: String,
-    threshold: Double
-  ) throws -> LeadingAssociatedContent {
-    var elements: [Element] = []
-    var consumedSiblingIDs: Set<ObjectIdentifier> = []
-
-    for sibling in siblings {
-      if sibling === topCandidate {
-        break
-      }
-
-      let siblingScore = scoringManager.getContentScore(for: sibling)
-      let contentBonus = siblingClassBonus(
-        for: sibling,
-        topCandidate: topCandidate,
-        topCandidateClassName: topCandidateClassName
-      )
-      let visible = DOMHelpers.isProbablyVisible(sibling)
-
-      guard let extraction = try SiteRuleRegistry.siblingExtraction(
-        sibling,
-        topCandidate: topCandidate,
-        sourceURL: sourceURL,
-        inspectionContext: inspectionContext
-      ) else {
-        continue
-      }
-
-      inspectionContext?.recordSiblingDecision(
-        sibling: sibling,
-        score: siblingScore,
-        bonus: contentBonus,
-        threshold: threshold,
-        visible: visible,
-        decision: "extract",
-        reason: "site-rule-extract",
-        siteRuleDecisionID: extraction.ruleID
-      )
-
-      try elements.append(prepareLeadingAssociatedElement(extraction, in: doc))
-      consumedSiblingIDs.insert(ObjectIdentifier(sibling))
-    }
-
-    return LeadingAssociatedContent(elements: elements, consumedSiblingIDs: consumedSiblingIDs)
-  }
-
-  private func prepareLeadingAssociatedElement(
-    _ extraction: SiteRuleRegistry.SiblingExtractionResult,
-    in doc: Document
-  ) throws -> Element {
-    if extraction.preserveAsIs {
-      return try DOMHelpers.cloneElement(extraction.element, in: doc)
-    }
-
-    return try alterToDivIfNeeded(extraction.element, in: doc)
+    return decision(false, "rejected")
   }
 
   // MARK: - Paragraph Special Handling
 
   /// Special handling for P tag siblings
   private func paragraphDecisionReason(_ p: Element) throws -> String? {
-    let linkDensity = try scoringManager.getLinkDensity(for: p)
+    let linkDensity = try DOMHelpers.getLinkDensity(p)
     let nodeContent = try p.text()
     let nodeLength = nodeContent.count
 
@@ -377,30 +218,8 @@ final class SiblingMerger {
     in articleContent: Element,
     preserveWrapper: Bool
   ) throws {
-    if preserveWrapper {
-      return
-    }
-
-    guard articleContent.children().count == 1,
-          let onlyChild = articleContent.children().first,
-          onlyChild.tagName().uppercased() == "DIV"
-    else {
-      return
-    }
-
-    var attrCount = 0
-    if let attrs = onlyChild.getAttributes() {
-      for _ in attrs {
-        attrCount += 1
-      }
-    }
-
-    guard onlyChild.id().isEmpty,
-          ((try? onlyChild.className()) ?? "").isEmpty,
-          attrCount == 0
-    else {
-      return
-    }
+    guard !preserveWrapper, articleContent.children().count == 1,
+          let onlyChild = articleContent.children().first, DOMHelpers.isAnonymousDiv(onlyChild) else { return }
 
     // Keep wrappers that contain only paragraph children.
     let elementChildren = onlyChild.children()
@@ -415,11 +234,7 @@ final class SiblingMerger {
       return
     }
 
-    let children = onlyChild.getChildNodes()
-    for node in children {
-      try articleContent.appendChild(node)
-    }
-    try onlyChild.remove()
+    try onlyChild.unwrap()
   }
 
   /// Preserve wrapper when extraction context is in RTL direction.
@@ -442,7 +257,7 @@ final class SiblingMerger {
       return true
     }
 
-    for ancestor in element.ancestors() where isRTL(ancestor) {
+    for ancestor in DOMTraversal.getNodeAncestors(element) where isRTL(ancestor) {
       return true
     }
 

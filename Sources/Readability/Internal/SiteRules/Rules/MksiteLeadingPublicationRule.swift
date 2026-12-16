@@ -29,7 +29,7 @@ enum MksiteLeadingPublicationRule: ArticleCleanerSiteRule {
   static let id = "mksite-leading-publication"
   static let hosts: [String]? = ["maurycyz.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     let childNodes = articleContent.getChildNodes()
     guard let publicationIndex = leadingPublicationNodeIndex(in: childNodes),
           let publication = childNodes[publicationIndex] as? Element,
@@ -38,129 +38,44 @@ enum MksiteLeadingPublicationRule: ArticleCleanerSiteRule {
       return
     }
 
-    var removalNodes: [Node] = [publication]
     var cursor = publicationIndex + 1
     var sawTagLink = false
-
     while cursor < childNodes.count {
       let node = childNodes[cursor]
-
-      if let textNode = node as? TextNode {
-        if isIgnorableSeparatorText(textNode.getWholeText()) {
-          removalNodes.append(textNode)
-          cursor += 1
-          continue
-        }
+      if let element = node as? Element, try isLeadingTagLink(element) {
+        sawTagLink = true
+      } else if try !isPublicationMetadata(node, afterTag: sawTagLink) {
         break
       }
-
-      if node.nodeName() == "#comment" {
-        removalNodes.append(node)
-        cursor += 1
-        continue
-      }
-
-      guard let element = node as? Element else { break }
-
-      if try isLeadingTagLink(element) {
-        removalNodes.append(element)
-        sawTagLink = true
-        cursor += 1
-        continue
-      }
-
-      // Bracketed <em> labels like [Photo], [Article] are taxonomy
-      // tags rendered by mksite templates. Collect them regardless of
-      // whether /tags/ links were found.
-      if !sawTagLink, try isLeadingBracketedLabel(element) {
-        removalNodes.append(element)
-        cursor += 1
-        continue
-      }
-
-      // Subsequent date elements: "Last edit" and similar <b title> +
-      // <time> combinations that appear after the Publication date.
-      if try isLeadingDateElement(element) {
-        removalNodes.append(element)
-        cursor += 1
-        continue
-      }
-
-      // <note-box> wrappers containing skip links are part of the
-      // lead metadata line.
-      if try isIgnorableMetadataWrapper(element) {
-        removalNodes.append(element)
-        cursor += 1
-        continue
-      }
-
-      if sawTagLink, try isIgnorableEmptyParagraph(element) {
-        removalNodes.append(element)
-        cursor += 1
-        continue
-      }
-
-      if try isIgnorableEmptyParagraph(element) {
-        removalNodes.append(element)
-        cursor += 1
-        continue
-      }
-
-      break
+      cursor += 1
     }
 
-    guard sawTagLink,
-          let nextElement = nextSignificantElement(in: childNodes, from: cursor),
-          try matchesMksiteContextIfAvailable(articleContent, childNodes: childNodes),
-          try isLeadMediaElement(nextElement)
-    else {
-      // No tag-link cluster found. If the date stands alone (no /tags/
-      // links after it), remove the date, trailing whitespace, and any
-      // bracketed <em> label such as [Photo]. This handles the
-      // maurycyz-2 shape:
-      //   <b title="Publication"><time>...</time></b> <em>[Photo]</em>
-      if !sawTagLink,
-         try matchesMksiteContextIfAvailable(articleContent, childNodes: childNodes)
-      {
-        for node in removalNodes.reversed() where node.parent() != nil {
-          try node.remove()
-        }
-      }
-      return
+    if sawTagLink {
+      guard let next = nextSignificantElement(in: childNodes, from: cursor),
+            try isLeadMediaElement(next) else { return }
     }
-
-    for node in removalNodes.reversed() where node.parent() != nil {
+    for node in childNodes[publicationIndex ..< cursor].reversed() where node.parent() != nil {
       try node.remove()
     }
   }
 
-  private static func matchesMksiteContextIfAvailable(
-    _ articleContent: Element,
-    childNodes: [Node]
-  ) throws -> Bool {
-    if let document = articleContent.ownerDocument() {
-      let generatorMetas = try document.select("meta[name=generator]")
-      if !generatorMetas.isEmpty() {
-        for meta in generatorMetas {
-          let content = ((try? meta.attr("content")) ?? "").lowercased()
-          if content.contains("mksite") {
-            return true
-          }
-        }
-        return false
-      }
+  private static func isPublicationMetadata(_ node: Node, afterTag: Bool) throws -> Bool {
+    if let text = node as? TextNode {
+      return isIgnorableSeparatorText(text.getWholeText())
     }
-
-    for node in childNodes {
-      guard let comment = node as? Comment else { continue }
-      if comment.getData().lowercased().contains("mksite") {
-        return true
-      }
+    if node is Comment {
+      return true
     }
+    guard let element = node as? Element else { return false }
+    if !afterTag, try isLeadingBracketedLabel(element) {
+      return true
+    }
+    return try isLeadingDateElement(element) || isIgnorableMetadataWrapper(element) || isIgnorableEmptyParagraph(element)
+  }
 
-    // Extracted fragments can lose the original `<head>` metadata. When that
-    // happens, rely on the exact lead-cluster shape checked in `apply()`.
-    return true
+  static func matchesLayout(in document: Document) -> Bool {
+    guard let generators = try? document.select("meta[name=generator]"), !generators.isEmpty() else { return true }
+    return generators.contains { ((try? $0.attr("content")) ?? "").lowercased().contains("mksite") }
   }
 
   private static func leadingPublicationNodeIndex(in nodes: [Node]) -> Int? {

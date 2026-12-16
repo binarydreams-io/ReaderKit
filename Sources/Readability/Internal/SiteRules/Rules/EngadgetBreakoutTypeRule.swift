@@ -17,7 +17,7 @@ enum EngadgetBreakoutTypeRule: ArticleCleanerSiteRule {
   static let id = "engadget-breakout-type"
   static let hosts: [String]? = ["engadget.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     let hasEngadgetMarkers = (try? articleContent.select("[data-engadget-slideshow-id], [data-eng-bang]").isEmpty()) == false
     guard hasEngadgetMarkers else { return }
 
@@ -26,8 +26,7 @@ enum EngadgetBreakoutTypeRule: ArticleCleanerSiteRule {
         continue
       }
       let children = wrapper.children()
-      guard children.count == 1, let figure = children.first() else { continue }
-      guard figure.tagName().lowercased() == "figure" else { continue }
+      guard children.count == 1, let figure = children.first(), figure.tagName().lowercased() == "figure" else { continue }
 
       let hasImage = (try? figure.select("img").isEmpty()) == false
       let hasCaption = (try? figure.select("figcaption").isEmpty()) == false

@@ -13,8 +13,8 @@ struct BlockquoteView: View {
         .fill(style.secondaryTextColor)
         .frame(width: 4)
       VStack(alignment: .leading, spacing: style.baseFontSize / 2) {
-        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-          BlockView(block: block, style: style)
+        ForEach(blocks.indices, id: \.self) { index in
+          BlockView(block: blocks[index], style: style)
         }
       }
     }

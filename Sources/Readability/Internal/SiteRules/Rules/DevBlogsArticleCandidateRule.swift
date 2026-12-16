@@ -32,12 +32,6 @@ enum DevBlogsArticleCandidateRule: CandidatePromotionSiteRule {
   static let hosts: [String]? = ["devblogs.microsoft.com"]
 
   static func promotedCandidate(from candidate: Element) -> Element? {
-    guard let document = candidate.ownerDocument(),
-          isDevBlogsEvoDocument(document)
-    else {
-      return nil
-    }
-
     // If `#single-wrapper` is a descendant of the candidate, narrow to it.
     if let wrapper = try? candidate.select("#single-wrapper").first() {
       return wrapper
@@ -55,7 +49,7 @@ enum DevBlogsArticleCandidateRule: CandidatePromotionSiteRule {
     return nil
   }
 
-  private static func isDevBlogsEvoDocument(_ document: Document) -> Bool {
+  static func matchesLayout(in document: Document) -> Bool {
     if (try? document.select("body.wp-theme-devblogs-evo").isEmpty()) == false {
       return true
     }

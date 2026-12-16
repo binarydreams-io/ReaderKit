@@ -23,34 +23,24 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
 
   // MARK: - PreExtractionDocumentRule
 
-  static func apply(to document: Document, sourceURL: URL?) throws {
-    guard let url = sourceURL ?? (try? document.select("link[rel=canonical]").first()?.attr("href")).flatMap(URL.init(string:)),
-          isXeiasoURL(url.absoluteString)
-    else {
-      return
-    }
-
-    try removeSiteHeader(from: document)
-    try removeArticleTailChrome(from: document)
-    try removeSiteFooter(from: document)
+  static func apply(to document: Document, sourceURL: URL?) throws -> Bool {
+    let removedHeader = try removeSiteHeader(from: document)
+    let removedTail = try removeArticleTailChrome(from: document)
+    let removedFooter = try removeSiteFooter(from: document)
+    return removedHeader || removedTail || removedFooter
   }
 
   /// Removes the stable post-body tail inside `article.prose` that starts at the
   /// final site-chrome `<hr>` separator.  Body-level `<hr>` elements are preserved.
-  private static func removeArticleTailChrome(from document: Document) throws {
-    guard let article = try document.select("article.prose").first() else {
-      return
-    }
-
-    for hr in try article.select("> hr").reversed() {
-      guard isTailBoundaryHR(hr) else { continue }
+  private static func removeArticleTailChrome(from document: Document) throws -> Bool {
+    guard let article = try document.select("article.prose").first() else { return false }
+    for hr in try article.select("> hr").reversed() where isTailBoundaryHR(hr) {
       try removeFromHRThroughEndOfArticle(hr)
-      break
+      return true
     }
+    return false
   }
 
-  /// Returns `true` when the `<hr>` is followed by siblings that contain
-  /// xeiaso tail markers: share button, disclaimer paragraph, or empty tags.
   private static func isTailBoundaryHR(_ hr: Element) -> Bool {
     var next = try? hr.nextElementSibling()
     while let sibling = next {
@@ -88,23 +78,22 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
 
   /// Removes the top-level site `<header>` (site navigation bar) to prevent it
   /// from entering the candidate pool.
-  private static func removeSiteHeader(from document: Document) throws {
+  private static func removeSiteHeader(from document: Document) throws -> Bool {
+    var changed = false
     for header in try document.select("body > header").reversed() {
-      let navCount = (try? header.select("nav").count) ?? 0
-      guard navCount == 1 else { continue }
+      guard try header.select("nav").count == 1 else { continue }
       try header.remove()
+      changed = true
     }
+    return changed
   }
 
-  /// Removes the top-level site footer block (direct child of `<body>`).
-  /// `apply(to:sourceURL:)` already confirmed this is a xeiaso.net document
-  /// before calling here, so — unlike the sibling `removeSiteHeader` structural
-  /// check above — this no longer needs to re-verify the host by matching the
-  /// footer's literal copyright prose ("Xe Iaso", "Served by xesite").
-  private static func removeSiteFooter(from document: Document) throws {
-    for footer in try document.select("body > footer").reversed() {
+  private static func removeSiteFooter(from document: Document) throws -> Bool {
+    let footers = try document.select("body > footer")
+    for footer in footers.reversed() {
       try footer.remove()
     }
+    return !footers.isEmpty()
   }
 
   // MARK: - CandidateProtectionSiteRule
@@ -114,13 +103,7 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
   /// promotion.  This keeps the semantic article boundary stable regardless of
   /// content length or sibling scores.
   static func shouldKeepCandidate(_ current: Element) -> Bool {
-    guard let document = current.ownerDocument(),
-          isXeiasoDocument(document),
-          isArticleProse(current)
-    else {
-      return false
-    }
-    return true
+    isArticleProse(current)
   }
 
   // MARK: - ShortContentFallbackSiteRule
@@ -129,23 +112,13 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
   /// chrome removal shortens a very brief post), return `article.prose` directly
   /// instead of falling through to an outer layout container.
   static func fallbackArticleContent(in document: Document, sourceURL: URL?) throws -> Element? {
-    let url = sourceURL ?? (try? document.select("link[rel=canonical]").first()?.attr("href")).flatMap(URL.init(string:))
-    guard let url, isXeiasoURL(url.absoluteString),
-          let article = try document.select("article.prose").first()
-    else {
-      return nil
-    }
-    return article
+    try document.select("article.prose").first()
   }
 
   // MARK: - CandidatePromotionSiteRule
 
   static func promotedCandidate(from candidate: Element) -> Element? {
-    guard let document = candidate.ownerDocument(),
-          isXeiasoDocument(document)
-    else {
-      return nil
-    }
+    guard let document = candidate.ownerDocument() else { return nil }
 
     // Case 1: candidate is inside article.prose (e.g., dialogue card won)
     //          → promote up to article.prose
@@ -165,7 +138,7 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
     return nil
   }
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     try removePostMetadata(from: articleContent)
     try removePostTailChrome(from: articleContent)
   }
@@ -183,7 +156,7 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
       return element
     }
 
-    return element.ancestors().first(where: isArticleProse)
+    return DOMTraversal.getNodeAncestors(element).first(where: isArticleProse)
   }
 
   private static func isArticleProse(_ element: Element) -> Bool {
@@ -344,22 +317,5 @@ enum XeiasoArticleRule: PreExtractionDocumentRule, CandidatePromotionSiteRule, C
     try DOMHelpers.getInnerText(element)
       .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  private static func isXeiasoDocument(_ document: Document) -> Bool {
-    let candidates = [
-      document.location(),
-      (try? document.select("link[rel=canonical]").first()?.attr("href")) ?? "",
-      (try? document.select("meta[property=og:url]").first()?.attr("content")) ?? ""
-    ]
-
-    return candidates.contains(where: isXeiasoURL)
-  }
-
-  private static func isXeiasoURL(_ rawURL: String) -> Bool {
-    guard let host = URL(string: rawURL)?.host?.lowercased() else {
-      return false
-    }
-    return host == "xeiaso.net" || host.hasSuffix(".xeiaso.net")
   }
 }

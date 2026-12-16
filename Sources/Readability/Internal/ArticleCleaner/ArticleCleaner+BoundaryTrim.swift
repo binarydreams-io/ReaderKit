@@ -43,157 +43,66 @@ extension ArticleCleaner {
   /// The pass only touches the article edges and stops as soon as it
   /// encounters meaningful content. Internal separators are preserved.
   func trimBoundaryNonContent(_ root: Element) throws {
-    var changed = true
-    while changed {
-      changed = false
-      if try trimLeadingBoundary(from: root) {
-        changed = true
-      }
-      if try trimTrailingBoundary(from: root) {
-        changed = true
-      }
+    var changed: Bool
+    repeat {
+      let leading = try trim(.leading, from: root)
+      let trailing = try trim(.trailing, from: root)
+      changed = leading || trailing
+    } while changed
+  }
+
+  private enum Edge {
+    case leading, trailing
+
+    func node(in element: Element) -> Node? {
+      let children = element.getChildNodes()
+      return self == .leading ? children.first : children.last
     }
   }
 
-  /// Trims removable residue nodes from the start of `element`'s children.
-  private func trimLeadingBoundary(from element: Element) throws -> Bool {
-    var removed = false
-    while let first = element.getChildNodes().first {
-      if let wrapper = first as? Element,
-         Self.boundaryContainerTags.contains(wrapper.tagName().lowercased())
-      {
-        // Only recurse in the leading direction — wrapper is at the
-        // parent's leading edge, so only its own leading edge is a
-        // continuation of the article boundary.
-        if try trimLeadingBoundary(from: wrapper) {
-          removed = true
+  /// Follow just one edge. The opposite edge of a nested wrapper may
+  /// contain a separator inside the article.
+  private func trim(_ edge: Edge, from element: Element) throws -> Bool {
+    var changed = false
+    while let node = edge.node(in: element) {
+      if let wrapper = node as? Element, Self.boundaryContainerTags.contains(wrapper.tagName()) {
+        if try trim(edge, from: wrapper) {
+          changed = true
         }
-        if try isWrapperOnlyResidue(wrapper) {
-          try wrapper.remove()
-          removed = true
-          continue
-        }
+        guard Self.removableWrapperTags.contains(wrapper.tagName()), !hasContent(wrapper) else { break }
+      } else if !isDirectResidue(node) {
         break
       }
-      if try removeIfDirectResidue(first) {
-        removed = true
-        continue
-      }
-      break
+      try node.remove()
+      changed = true
     }
-    return removed
+    return changed
   }
 
-  /// Trims removable residue nodes from the end of `element`'s children.
-  private func trimTrailingBoundary(from element: Element) throws -> Bool {
-    var removed = false
-    while let last = element.getChildNodes().last {
-      if let wrapper = last as? Element,
-         Self.boundaryContainerTags.contains(wrapper.tagName().lowercased())
-      {
-        // Only recurse in the trailing direction — wrapper is at the
-        // parent's trailing edge, so only its own trailing edge is a
-        // continuation of the article boundary.
-        if try trimTrailingBoundary(from: wrapper) {
-          removed = true
-        }
-        if try isWrapperOnlyResidue(wrapper) {
-          try wrapper.remove()
-          removed = true
-          continue
-        }
-        break
-      }
-      if try removeIfDirectResidue(last) {
-        removed = true
-        continue
-      }
-      break
-    }
-    return removed
-  }
-
-  /// Returns `true` when a node is directly removable boundary residue
-  /// (whitespace text, comments, `<hr>`, `<br>`, or empty `<p>`/headings).
+  /// Only trim known residue directly. An empty arbitrary tag can still
+  /// carry an anchor or an attribute with meaning to the caller.
   private func isDirectResidue(_ node: Node) -> Bool {
+    if node is TextNode || node is Comment {
+      return !hasContent(node)
+    }
+    guard let element = node as? Element else { return false }
+    switch element.tagName().lowercased() {
+    case "hr", "br": return true
+    case "p", "h1", "h2", "h3", "h4", "h5", "h6": return !hasContent(element)
+    default: return false
+    }
+  }
+
+  private func hasContent(_ node: Node) -> Bool {
     switch node {
-    case let textNode as TextNode:
-      return textNode.getWholeText()
-        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    case _ as Comment:
-      return true
+    case let text as TextNode:
+      !text.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     case let element as Element:
-      let tag = element.tagName().lowercased()
-      switch tag {
-      case "hr", "br":
-        return true
-      case "p", "h1", "h2", "h3", "h4", "h5", "h6":
-        return !hasMeaningfulBoundaryContent(element)
-      default:
-        return false
-      }
+      Self.meaningfulContentTags.contains(element.tagName().lowercased()) || element.getChildNodes().contains(where: hasContent)
+    case is Comment:
+      false
     default:
-      return false
-    }
-  }
-
-  private func removeIfDirectResidue(_ node: Node) throws -> Bool {
-    guard isDirectResidue(node) else { return false }
-    try node.remove()
-    return true
-  }
-
-  /// Returns `true` when a structural wrapper element contains only
-  /// boundary-residue descendants and can be removed.
-  private func isWrapperOnlyResidue(_ wrapper: Element) throws -> Bool {
-    guard Self.removableWrapperTags.contains(wrapper.tagName().lowercased()) else {
-      return false
-    }
-    let children = wrapper.getChildNodes()
-    return try children.allSatisfy { try isNodeBoundaryResidue($0) }
-  }
-
-  /// Returns `true` when a node (at any depth) is boundary residue.
-  /// Structural wrappers recurse into children; content tags return false.
-  private func isNodeBoundaryResidue(_ node: Node) throws -> Bool {
-    switch node {
-    case let textNode as TextNode:
-      return textNode.getWholeText()
-        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    case _ as Comment:
-      return true
-    case let element as Element:
-      let tag = element.tagName().lowercased()
-      if Self.meaningfulContentTags.contains(tag) {
-        return false
-      }
-      if Self.boundaryContainerTags.contains(tag) {
-        return try element.getChildNodes().allSatisfy { try isNodeBoundaryResidue($0) }
-      }
-      return !hasMeaningfulBoundaryContent(element)
-    default:
-      return false
-    }
-  }
-
-  /// Returns `true` when an element contains meaningful article content
-  /// that should stop boundary trimming. Content-bearing tags are always
-  /// meaningful; text-bearing elements are checked recursively.
-  private func hasMeaningfulBoundaryContent(_ element: Element) -> Bool {
-    let tag = element.tagName().lowercased()
-    if Self.meaningfulContentTags.contains(tag) {
-      return true
-    }
-    return element.getChildNodes().contains { node in
-      switch node {
-      case let textNode as TextNode:
-        !textNode.getWholeText()
-          .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      case let child as Element:
-        hasMeaningfulBoundaryContent(child)
-      default:
-        false
-      }
+      true
     }
   }
 }

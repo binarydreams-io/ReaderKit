@@ -17,20 +17,10 @@ enum FolhaGalleryWidgetRule: ArticleCleanerSiteRule {
   static let id = "folha-gallery-widget"
   static let hosts: [String]? = ["folha.uol.com.br"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
-    for teaser in try articleContent.select("figure.gallery-widget-pre").array() {
-      // Prefer removing the smallest wrapper that contains the teaser module.
-      if let moduleRoot = teaser.parents().first(where: { parent in
-        parent.hasClass("js-gallery-widget")
-      }) {
-        if let wrapper = moduleRoot.parent(), wrapper.tagName().lowercased() == "div" {
-          try wrapper.remove()
-          continue
-        }
-        try moduleRoot.remove()
-        continue
-      }
-      try teaser.remove()
+  static func clean(_ articleContent: Element) throws {
+    for widget in try articleContent.select(".js-gallery-widget:has(figure.gallery-widget-pre)") where widget !== articleContent {
+      try widget.remove()
     }
+    try articleContent.select("figure.gallery-widget-pre").remove()
   }
 }

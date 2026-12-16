@@ -3,14 +3,18 @@
 
 import Foundation
 @testable import RichText
-import SwiftSoup
 import Testing
 
 @Suite("RichText inline")
 struct RichTextInlineTests {
   private func inline(_ html: String, baseURL: String = "") throws -> AttributedString {
-    let body = try #require(SwiftSoup.parseBodyFragment(html, baseURL).body())
-    return try RichText(html: "<p></p>").inlineText(of: body)
+    let blocks = try RichText(html: html, baseURL: URL(string: baseURL)).blocks()
+    try #require(blocks.count == 1)
+    guard case let .paragraph(text) = blocks.first else {
+      Issue.record("Expected an inline paragraph")
+      return AttributedString()
+    }
+    return text
   }
 
   @Test

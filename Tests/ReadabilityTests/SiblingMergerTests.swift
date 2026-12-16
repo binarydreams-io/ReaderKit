@@ -27,7 +27,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Should include top candidate
@@ -55,7 +55,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(sibling)
     scoringManager.addToScore(10, for: sibling)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Should include both due to class name bonus
@@ -83,7 +83,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(sibling)
     scoringManager.addToScore(30, for: sibling)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Should include both
@@ -111,7 +111,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(low)
     scoringManager.addToScore(5, for: low)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Should only include top
@@ -136,7 +136,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     let longParagraphs = try article.select("#long")
@@ -158,7 +158,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     let shortParagraphs = try article.select("#short")
@@ -180,7 +180,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Should exclude due to high link density
@@ -211,7 +211,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(span)
     scoringManager.addToScore(30, for: span)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Span should be converted to DIV
@@ -241,7 +241,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(section)
     scoringManager.addToScore(30, for: section)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Section should remain as section (in exception list)
@@ -261,7 +261,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(5, for: top) // Low score
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let threshold = merger.calculateSiblingScoreThreshold(for: top)
 
     // Should use minimum of 10
@@ -278,7 +278,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let threshold = merger.calculateSiblingScoreThreshold(for: top)
 
     // Should use 20% of 100 = 20
@@ -297,7 +297,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Should still include top candidate
@@ -324,7 +324,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(span)
     scoringManager.addToScore(30, for: span)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     // Attributes should be preserved on converted div
@@ -356,7 +356,7 @@ struct SiblingMergerTests {
     scoringManager.initializeNode(top)
     scoringManager.addToScore(100, for: top)
 
-    let merger = SiblingMerger(options: .default, scoringManager: scoringManager)
+    let merger = SiblingMerger(scoringManager: scoringManager)
     let article = try merger.mergeSiblings(topCandidate: top, in: doc)
 
     let extractedFigure = try article.select("figure.wp-block-post-featured-image")
@@ -367,5 +367,40 @@ struct SiblingMergerTests {
 
     let leadWrapper = try article.select("#lead-wrapper")
     #expect(leadWrapper.isEmpty())
+  }
+
+  @Test(arguments: [
+    ("<figure class='wp-block-post-featured-image'><img src='hero.jpg'></figure>", 1),
+    ("<figure class='wp-block-post-featured-image-extra'><img src='hero.jpg'></figure>", 0),
+    ("<header class='header'><figure class='wp-block-post-featured-image'><img src='hero.jpg'></figure></header>", 1),
+    ("<header class='header'><figure hidden class='wp-block-post-featured-image'><img src='hero.jpg'></figure></header>", 0)
+  ])
+  func `WordPress featured images are visible, precisely matched and retained once`(before: String, count: Int) throws {
+    let doc = try SwiftSoup.parseBodyFragment("<article>\(before)<div id='top'><p>Article body</p></div></article>")
+    let body = try #require(doc.body())
+    let top = try #require(doc.select("#top").first())
+    let rules = SiteRuleRegistry(document: doc)
+    try NodeCleaner().removeUnlikelyCandidates(from: body, stripUnlikelyCandidates: true)
+    let merged = try SiblingMerger(scoringManager: NodeScoringManager(), rules: rules).mergeSiblings(topCandidate: top, in: doc)
+    #expect(try merged.select("img").count == count)
+    #expect(try merged.select("figure").count == count)
+  }
+
+  @Test
+  func `extracting a featured image cannot consume an earlier ranked section`() throws {
+    let doc = try SwiftSoup.parseBodyFragment("""
+      <article><div id="lead"><figure class="wp-block-post-featured-image"><img src="hero.jpg"></figure>
+      <p>Opening paragraph</p></div><div id="top"><p>Main body</p></div></article>
+      """)
+    let lead = try #require(doc.select("#lead").first())
+    let top = try #require(doc.select("#top").first())
+    let scoring = NodeScoringManager()
+    scoring.initializeNode(lead)
+    scoring.addToScore(80, for: lead)
+    scoring.initializeNode(top)
+    scoring.addToScore(100, for: top)
+    let article = try SiblingMerger(scoringManager: scoring).mergeSiblings(topCandidate: top, in: doc)
+    #expect(try article.text().contains("Opening paragraph"))
+    #expect(try article.select("img").count == 1)
   }
 }

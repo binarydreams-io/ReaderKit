@@ -19,7 +19,7 @@ public enum ArticleBlock: Sendable, Equatable {
   indirect case list(ordered: Bool, items: [[ArticleBlock]])
   /// Preformatted code with an optional language name.
   case codeBlock(code: String, language: String?)
-  /// A table of styled text cells.
+  /// A table whose cells can contain text, media or nested blocks.
   case table(ArticleTable)
   /// An embedded video or external link.
   case embed(ArticleEmbed)

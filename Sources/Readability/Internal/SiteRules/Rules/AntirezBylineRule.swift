@@ -17,14 +17,10 @@ enum AntirezBylineRule: MetadataBylineSiteRule {
   static let id = "antirez-byline"
   static let hosts: [String]? = ["antirez.com"]
 
-  static func apply(currentByline: String?, sourceURL: URL?, document: Document) throws -> String? {
+  static func apply(currentByline: String?, document: Document) throws -> String? {
     if let currentByline,
        !currentByline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
-      return currentByline
-    }
-
-    guard AntirezRuleHelpers.isAntirezDocument(document, sourceURL: sourceURL) else {
       return currentByline
     }
 

@@ -2,7 +2,7 @@
 
 The `Readability` product extracts an article and its metadata from an HTML document.
 It is an adapted, non-line-for-line Swift implementation of Mozilla Readability.
-The target depends on SwiftSoup and does not depend on SwiftUI or Nuke.
+The target uses SwiftSoup and the internal `ReaderKitMedia` target. It has no SwiftUI or Nuke dependency.
 
 ## Parse An Article
 
@@ -37,8 +37,10 @@ public struct Readability: ~Copyable {
 }
 ```
 
-Pass `baseURL` when the source URL is available.
-The parser uses it to resolve relative URLs and select host-gated site rules.
+Pass the final page URL as `baseURL`. Its host selects the site rules for the document
+and all retry passes. An HTML `<base>` affects relative links and media only.
+When the caller supplies no host, the parser can use an absolute HTTP or HTTPS
+canonical URL or `og:url` to identify the site.
 
 ## ReadabilityResult
 
@@ -57,10 +59,12 @@ The initializer calculates `textLength` from `textContent`.
 | `excerpt` | `String?` | Extracted summary |
 | `textLength` | `Int` | Character count of `textContent` |
 | `siteName` | `String?` | Extracted publication name |
-| `publishedTime` | `String?` | Publication time exactly as the page metadata gives it |
+| `publishedTime` | `String?` | Publication time from metadata, retained even if the date cannot be parsed |
 
-The computed `publishedDate` property parses `publishedTime` as an ISO 8601 date or date-time.
-It is `nil` when the page uses a different format.
+`publishedDate` parses `publishedTime` on each access. A calendar date such as
+`2026-03-15` means midnight UTC. A date-time must include seconds and a time zone,
+as in `2026-03-15T10:15:30.250+03:00`. Fractions are optional. Invalid calendar
+dates, incomplete times, missing zones, and trailing text return `nil`.
 
 ## ReadabilityOptions
 
@@ -69,17 +73,19 @@ The public initializer also accepts each option below.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `maxElementsToParse` | `0` | Maximum element count. Zero disables the limit. |
-| `topCandidateCount` | `5` | Number of high-scoring candidates to inspect. |
-| `minimumCharacterCount` | `500` | Minimum accepted article length before retry passes. |
+| `maxElementsToParse` | `0` | Element limit on the parsed document and again before scoring. Nonpositive values disable it. |
+| `topCandidateCount` | `5` | Number of ranked candidates to retain. Nonpositive values select the fallback. |
+| `minimumCharacterCount` | `500` | Text length that ends retries early. A shorter article can still be returned. |
 | `preservesClasses` | `false` | Preserves CSS class attributes in output. |
 | `parsesJSONLD` | `true` | Enables JSON-LD metadata extraction. |
 | `classesToPreserve` | `[]` | Preserves selected classes when other classes are removed. |
-| `allowedVideoURLPattern` | Built-in expression | Keeps embeds from recognized video hosts. An empty string selects the built-in expression. |
-| `linkDensityModifier` | `0.0` | Adjusts conditional-cleaning link-density thresholds. |
+| `allowedVideoURLPattern` | `""` | Empty selects recognized video hosts. A custom case-insensitive regular expression matches the source URL. An invalid expression rejects embeds. |
+| `linkDensityModifier` | `0.0` | Added to link-density thresholds. A positive value tolerates more linked text. |
 | `isDebugLoggingEnabled` | `false` | Enables parser diagnostics in OSLog. |
 
-Set a finite `maxElementsToParse` when the application accepts untrusted or unbounded HTML.
+A finite `maxElementsToParse` counts scripts and hidden elements before removal.
+The first check runs after SwiftSoup builds the DOM. Limit the response size
+separately in your networking layer when needed.
 
 ```swift
 let options = ReadabilityOptions(
@@ -94,24 +100,26 @@ let options = ReadabilityOptions(
 `parseWithInspection()` returns the normal result and an `InspectionReport`.
 Use the report to debug extraction without changing the parser.
 
-The report contains these properties:
+`selectedPassNumber` identifies the attempt that supplied the result.
+`selectionReason` explains the choice.
 
-- `passes`: one `PassAttempt` for each retry attempt, with its acceptance decision in `isAccepted`.
-- `finalContentSnapshot`: a `FinalContentSnapshot` of the article after cleanup and before serialization.
-- `cleanupSnapshots`: one `CleanupSnapshot` for each named cleanup stage.
+| Reason | Meaning |
+| --- | --- |
+| `.thresholdMet` | The prepared text reached the threshold. |
+| `.longestAttempt` | The longest usable short attempt won. Ties favor the earlier attempt. |
+| `.postCleanupRetry` | Final cleanup emptied a preferred attempt. A later selection supplied the result. |
+| `.siteFallback` | A site rule supplied the result outside the normal attempts. The pass number is `nil`. |
 
-Each `PassAttempt` contains these values:
+Each entry in `passes` records candidate scores, promotions, sibling decisions,
+site rules, a merged-content snapshot, and `preparationSnapshots`.
+`isAccepted` records whether the prepared text reached the threshold. It can be
+`false` for the selected short attempt, or `true` for an attempt that became
+empty during final cleanup.
 
-- `topCandidates`, `initialWinner`, and `finalCandidate`: `Candidate` scores and class-weight components.
-- `promotionTrace`: the `PromotionStep` values of candidate promotion.
-- `candidateContext`: the ancestors and siblings of the selected candidate.
-- `siblingDecisions`: the `SiblingDecision` values of sibling merging.
-- `siteRuleDecisions`: the `SiteRuleDecision` values of applied or skipped site rules.
-- `contentSnapshot`: a `ContentSnapshot` of the merged content for the pass.
-
-All snapshots describe their first blocks with the shared `BlockSummary` type.
-
-All report values are read-only and `Sendable`.
+`documentSiteRuleDecisions` covers changes outside individual passes.
+`cleanupSnapshots` follows the chosen article through final cleanup.
+`finalContentSnapshot` describes the cleaned page before HTML serialization.
+The report and its nested values are read-only and `Sendable`.
 
 ## Errors
 
@@ -120,7 +128,7 @@ All report values are read-only and `Sendable`.
 | Case | Meaning |
 | --- | --- |
 | `.noContent` | The parser did not find readable content. |
-| `.contentTooShort(length:minimumLength:)` | Extracted text did not reach `minimumCharacterCount`. |
+| `.contentTooShort(length:minimumLength:)` | The attempts and site-specific recovery produced no usable article. |
 | `.parsingFailed(underlying:)` | An underlying parser operation failed. |
 | `.invalidHTML` | The input could not be interpreted as HTML. |
 | `.elementNotFound(selector:)` | A required DOM element was absent. |
@@ -128,15 +136,16 @@ All report values are read-only and `Sendable`.
 
 ## HTML String Helpers
 
-Importing `Readability` adds two public methods to `String`:
+Import `Readability` to use these methods on `String`.
 
 ```swift
 let plainText = try html.htmlText()
 let imageURLs = try html.htmlImageURLs()
 ```
 
-`htmlText()` removes markup and returns normalized text.
-`htmlImageURLs()` returns valid image source URLs that exist in the fragment.
+`htmlText()` returns the normalized text of the body, including text in hidden elements.
+`htmlImageURLs()` reads resolvable `img[src]` URLs in document order. Relative URLs
+require a base in the HTML. The helper does not select `srcset` candidates.
 
 ## Concurrency
 
@@ -145,7 +154,8 @@ The parser itself is not `Sendable` because it owns a mutable SwiftSoup DOM.
 
 Parsing is synchronous and can process a large document.
 Call it away from the main actor when document size can affect interaction latency.
-The extraction pipeline checks task cancellation at major stages.
+Initialization and the major extraction steps check cancellation. They can throw
+`CancellationError`. SwiftSoup can also propagate an HTML parsing or DOM error.
 
 ## License
 

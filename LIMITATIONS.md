@@ -7,7 +7,9 @@
 - The host app controls App Transport Security and network entitlements.
 - Extraction quality depends on the source HTML and can change when a site changes its markup.
 - JavaScript-only content might not exist in the downloaded HTML.
-- `ReaderView` loads each response into memory before extraction.
-- The default `ReadabilityOptions.maxElementsToParse` value does not limit element count.
+- `ReaderView` buffers the entire response and accepts mislabelled HTML without a MIME allowlist.
+- `maxElementsToParse` defaults to unlimited and is first checked after SwiftSoup constructs the DOM.
+- Responsive images use a single resolvable source. There is no browser-style viewport or density selection.
+- Native tables preserve cell blocks and row order. They do not reproduce the layout of merged cells.
 - Video embeds open as native links. ReaderKit does not include a video player.
 - RichText supports common article blocks. It does not implement arbitrary CSS layout.

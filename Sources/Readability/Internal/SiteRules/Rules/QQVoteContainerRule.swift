@@ -19,10 +19,7 @@ enum QQVoteContainerRule: SerializationSiteRule {
 
   static func apply(to articleContent: Element) throws {
     for marker in try articleContent.select("span#test").array() {
-      guard let paragraph = marker.parent(), paragraph.tagName() == "p" else {
-        continue
-      }
-      guard let container = paragraph.parent(), container.tagName() == "div" else {
+      guard let paragraph = marker.parent(), paragraph.tagName() == "p", let container = paragraph.parent(), container.tagName() == "div" else {
         continue
       }
       if container.id().isEmpty {

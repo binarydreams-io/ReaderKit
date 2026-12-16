@@ -6,25 +6,6 @@ import Foundation
 import SwiftSoup
 
 enum AntirezRuleHelpers {
-  static func isAntirezDocument(_ document: Document, sourceURL: URL?) -> Bool {
-    let host = sourceURL?.host?.lowercased() ?? ""
-    if host == "antirez.com" || host.hasSuffix(".antirez.com") {
-      return true
-    }
-
-    let title = ((try? document.title()) ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
-    if title.hasSuffix("- <antirez>") {
-      return true
-    }
-
-    let headerTitle = ((try? document.select("header h1 > a[href='/']").first()?.text()) ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
-    return headerTitle == "<antirez>"
-  }
-
   static func metadataInfoNode(in document: Document) throws -> Element? {
     for info in try document.select("span.info") {
       if try isArticleMetadataInfoNode(info) {
@@ -58,9 +39,7 @@ enum AntirezRuleHelpers {
   }
 
   static func isArticleMetadataInfoNode(_ node: Element) throws -> Bool {
-    guard node.tagName().lowercased() == "span" else { return false }
-
-    guard let article = node.parent(), article.tagName().lowercased() == "article" else {
+    guard node.tagName().lowercased() == "span", let article = node.parent(), article.tagName().lowercased() == "article" else {
       return false
     }
 

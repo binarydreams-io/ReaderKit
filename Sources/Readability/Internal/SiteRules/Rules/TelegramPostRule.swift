@@ -31,11 +31,22 @@ enum TelegramPostRule: PreExtractionDocumentRule, ShortContentFallbackSiteRule, 
 
   // MARK: - PreExtractionDocumentRule
 
-  static func apply(to document: Document, sourceURL: URL?) throws {
-    let messages = try document.select("div.tgme_widget_message").array()
-    guard !messages.isEmpty, let body = document.body() else {
-      return
+  /// An embedded post inside another publication does not own the page.
+  private static func messages(in document: Document) throws -> [Element] {
+    guard let body = document.body(),
+          try body.select("article").isEmpty() else { return [] }
+    let posts = try body.select("div.tgme_widget_message[data-post]").array()
+    guard !posts.isEmpty else { return [] }
+    if !body.hasClass("tgme_widget") {
+      guard body.ownText().isEmpty, body.children().count == 1,
+            body.children().first === posts.first else { return [] }
     }
+    return posts
+  }
+
+  static func apply(to document: Document, sourceURL: URL?) throws -> Bool {
+    let messages = try messages(in: document)
+    guard !messages.isEmpty, let body = document.body() else { return false }
 
     let article = try document.createElement("div")
     try article.attr("id", articleID)
@@ -47,8 +58,10 @@ enum TelegramPostRule: PreExtractionDocumentRule, ShortContentFallbackSiteRule, 
       try appendMedia(of: message, to: article, in: document)
       try appendText(of: message, to: article, in: document)
     }
+    guard try !article.text().isEmpty || !article.select("img, video").isEmpty() else { return false }
     _ = body.empty()
     try body.appendChild(article)
+    return true
   }
 
   // MARK: - ShortContentFallbackSiteRule
@@ -59,7 +72,7 @@ enum TelegramPostRule: PreExtractionDocumentRule, ShortContentFallbackSiteRule, 
 
   // MARK: - TextlessArticleContentSiteRule
 
-  static func shouldKeepTextlessArticleContent(_ articleContent: Element, sourceURL: URL?, document: Document) throws -> Bool {
+  static func shouldKeepTextlessArticleContent(_ articleContent: Element) throws -> Bool {
     try !articleContent.select("img, video").isEmpty()
   }
 
@@ -67,8 +80,8 @@ enum TelegramPostRule: PreExtractionDocumentRule, ShortContentFallbackSiteRule, 
 
   /// Metadata runs before the rebuild, while the widget's owner name is still
   /// in the DOM.
-  static func apply(currentByline: String?, sourceURL: URL?, document: Document) throws -> String? {
-    guard let owner = try document.select("div.tgme_widget_message .tgme_widget_message_owner_name").first() else {
+  static func apply(currentByline: String?, document: Document) throws -> String? {
+    guard let owner = try messages(in: document).first?.select(".tgme_widget_message_owner_name").first() else {
       return currentByline
     }
     let name = try owner.text().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,13 +166,7 @@ enum TelegramPostRule: PreExtractionDocumentRule, ShortContentFallbackSiteRule, 
   }
 
   private static func backgroundImageURL(in style: String) -> String? {
-    guard let match = backgroundImage.firstMatch(in: style, range: NSRange(style.startIndex..., in: style)),
-          let range = Range(match.range(at: 1), in: style)
-    else {
-      return nil
-    }
-    return String(style[range])
+    guard let match = style.firstMatch(of: /background-image\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)/.ignoresCase()) else { return nil }
+    return String(match.1).trimmingCharacters(in: .whitespacesAndNewlines)
   }
-
-  private static let backgroundImage = try! NSRegularExpression(pattern: "background-image\\s*:\\s*url\\(\\s*['\"]?([^'\")]+)['\"]?\\s*\\)", options: .caseInsensitive)
 }

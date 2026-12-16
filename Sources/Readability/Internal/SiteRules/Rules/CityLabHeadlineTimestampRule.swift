@@ -18,86 +18,43 @@ enum CityLabHeadlineTimestampRule: SerializationSiteRule {
   static let hosts: [String]? = ["citylab.com"]
 
   static func apply(to articleContent: Element) throws {
-    guard let datePublished = (try? articleContent.select("meta[itemprop=datePublished]").first()) ?? nil else {
-      return
-    }
-    let rawPublished = (try? datePublished.attr("content")) ?? ""
-    let formattedTime = formatCityLabTime(rawPublished)
+    guard let datePublished = try articleContent.select("meta[itemprop=datePublished]").first() else { return }
+    let timestamp = try datePublished.attr("content")
 
     for wrapper in try articleContent.select("p").reversed() {
-      let children = wrapper.children()
-      guard children.count == 1,
-            let headline = children.first,
-            headline.tagName().lowercased() == "h2"
-      else {
-        continue
+      guard DOMTraversal.hasSingleTagInsideElement(wrapper, tag: "h2"),
+            let headline = wrapper.children().first,
+            try headline.attr("itemprop").lowercased() == "headline" else { continue }
+      let container = try DOMHelpers.setNodeTag(wrapper, newTag: "div")
+      if let formattedTime = formatCityLabTime(timestamp) {
+        try container.appendElement("div").appendElement("p").appendElement("span")
+          .appendElement("time").attr("datetime", timestamp).text(formattedTime)
       }
-      let itemprop = ((try? headline.attr("itemprop")) ?? "").lowercased()
-      guard itemprop.contains("headline") else {
-        continue
-      }
-      let doc = wrapper.ownerDocument() ?? Document("")
-      let container = try doc.createElement("div")
-      try container.appendChild(headline)
-
-      if let formattedTime {
-        let timeContainer = try doc.createElement("div")
-        let p = try doc.createElement("p")
-        let span = try doc.createElement("span")
-        let time = try doc.createElement("time")
-        try time.text(formattedTime)
-        try span.appendChild(time)
-        try p.appendChild(span)
-        try timeContainer.appendChild(p)
-        try container.appendChild(timeContainer)
-      }
-
-      try wrapper.replaceWith(container)
     }
 
-    // Keep author bio block while dropping CityLab RSS feed lists.
-    let lists = try articleContent.select("ul")
-    for list in lists.reversed() {
-      let links = try list.select("a")
-      let hasAuthorFeedLink = links.contains { link in
-        let href = ((try? link.attr("href")) ?? "").lowercased()
-        return href.contains("/feeds/author/")
-      }
-      if hasAuthorFeedLink {
-        try list.remove()
-      }
+    for list in try articleContent.select("ul").reversed() {
+      let items = list.children()
+      guard !items.isEmpty(), !DOMHelpers.containsArticleMedia(list),
+            list.textNodes().allSatisfy(DOMTraversal.isWhitespace),
+            try items.allSatisfy(isAuthorFeed) else { continue }
+      try list.remove()
     }
   }
 
-  private static func formatCityLabTime(_ iso8601: String) -> String? {
-    let pattern = "T(\\d{2}):(\\d{2}):\\d{2}([+-]\\d{2}:\\d{2}|Z)$"
-    guard let regex = try? NSRegularExpression(pattern: pattern),
-          let match = regex.firstMatch(in: iso8601, range: NSRange(location: 0, length: iso8601.utf16.count)),
-          let hourRange = Range(match.range(at: 1), in: iso8601),
-          let minuteRange = Range(match.range(at: 2), in: iso8601),
-          let tzRange = Range(match.range(at: 3), in: iso8601),
-          let hour = Int(iso8601[hourRange])
-    else {
-      return nil
-    }
+  private static func isAuthorFeed(_ item: Element) throws -> Bool {
+    guard item.tagName() == "li", DOMTraversal.hasSingleTagInsideElement(item, tag: "a"),
+          let link = item.children().first else { return false }
+    return try link.attr("href").lowercased().contains("/feeds/author/")
+  }
 
-    let minute = String(iso8601[minuteRange])
-    let tz = String(iso8601[tzRange])
+  private static func formatCityLabTime(_ timestamp: String) -> String? {
+    guard ReadabilityResult.parsePublishedTime(timestamp) != nil,
+          let match = timestamp.firstMatch(of: /T(\d{2}):(\d{2}):\d{2}(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/),
+          let hour = Int(match.1) else { return nil }
+
+    let zone = match.3 == "Z" ? "UTC" : String(match.3)
     let displayHour = hour % 12 == 0 ? 12 : hour % 12
-    let meridiem = hour >= 12 ? "PM" : "AM"
-
-    let tzLabel = switch tz {
-    case "-04:00", "-05:00":
-      "ET"
-    case "-07:00", "-08:00":
-      "PT"
-    case "Z":
-      "UTC"
-    default:
-      "UTC"
-    }
-
-    return "\(displayHour):\(minute) \(meridiem) \(tzLabel)"
+    return "\(displayHour):\(match.2) \(hour >= 12 ? "PM" : "AM") \(zone)"
   }
 }
 
@@ -108,7 +65,7 @@ enum CityLabHeadlineTimestampRule: SerializationSiteRule {
 /// SiteRule Metadata:
 /// - Scope: CityLab article header
 /// - Phase: candidate collection (headline duplicate-title stripping)
-/// - Trigger: `.l-article__hed` class, or any CityLab document
+/// - Trigger: `.l-article__hed` class or `itemprop=headline`
 /// - Evidence: `realworld/citylab-1`
 enum CityLabHeadlineTimestampRetentionRule: HeadlineTimestampRetentionSiteRule {
   static let id = "citylab-headline-timestamp-retention"
@@ -119,9 +76,6 @@ enum CityLabHeadlineTimestampRetentionRule: HeadlineTimestampRetentionSiteRule {
     if className.contains("l-article__hed") {
       return true
     }
-    if let doc = header.ownerDocument(), CityLabArticleContainerCandidateRule.isCityLabDocument(doc) {
-      return true
-    }
-    return false
+    return (try? header.attr("itemprop").lowercased()) == "headline"
   }
 }

@@ -12,10 +12,9 @@ final class InspectionContext {
   /// Mutable staging area for the pass currently being recorded; frozen into
   /// an immutable `InspectionReport.PassAttempt` by `endPass`.
   private struct PassBuilder {
-    var passNumber: Int
-    var flagBits: UInt32
+    let pass: ExtractionPass
+    var preparationSnapshots: [InspectionReport.CleanupSnapshot] = []
     var topCandidates: [InspectionReport.Candidate] = []
-    var initialWinner: InspectionReport.Candidate?
     var promotionTrace: [InspectionReport.PromotionStep] = []
     var finalCandidate: InspectionReport.Candidate?
     var candidateContext: InspectionReport.CandidateContext?
@@ -30,33 +29,34 @@ final class InspectionContext {
   private var passes: [InspectionReport.PassAttempt] = []
   private var currentPass: PassBuilder?
   private var cleanupSnapshots: [InspectionReport.CleanupSnapshot] = []
+  private var documentDecisions: [InspectionReport.SiteRuleDecision] = []
+  private var selectedPass: ExtractionPass?
+  private var selectionReason: InspectionReport.SelectionReason = .siteFallback
 
   init(charThreshold: Int) {
     self.charThreshold = charThreshold
   }
 
-  /// Flag bits of the currently active pass (used by CandidateSelector to branch on flag state).
-  var currentPassFlagBits: UInt32 {
-    currentPass?.flagBits ?? 0
+  func beginPass(_ pass: ExtractionPass) {
+    currentPass = PassBuilder(pass: pass)
   }
 
-  // MARK: - Pass Lifecycle
-
-  func beginPass(number: Int, flagBits: UInt32) {
-    currentPass = PassBuilder(passNumber: number, flagBits: flagBits)
+  func beginFinalCleanup(for pass: ExtractionPass?, reason: InspectionReport.SelectionReason) {
+    selectedPass = pass
+    selectionReason = reason
+    cleanupSnapshots = passes.first { $0.passNumber == pass?.rawValue }?.preparationSnapshots ?? []
   }
 
   func recordTopCandidates(_ candidates: [InspectionReport.Candidate]) {
     currentPass?.topCandidates = candidates
   }
 
-  func recordInitialWinner(_ info: InspectionReport.Candidate?) {
-    currentPass?.initialWinner = info
-  }
-
-  func recordPromotionStep(descriptor: String, path: String, score: Double, action: String) {
+  func recordPromotionStep(_ element: Element, score: Double, action: String) {
     currentPass?.promotionTrace.append(
-      InspectionReport.PromotionStep(descriptor: descriptor, path: path, score: score, action: action)
+      InspectionReport.PromotionStep(
+        descriptor: InspectionDOMHelpers.conciseElementDescriptor(element),
+        path: InspectionDOMHelpers.nodePath(element), score: score, action: action
+      )
     )
   }
 
@@ -67,44 +67,31 @@ final class InspectionContext {
   func recordCandidateContext(candidate: Element) {
     let parent = candidate.parent()
     currentPass?.candidateContext = InspectionReport.CandidateContext(
-      candidateDescriptor: DOMDebugFormatting.conciseElementDescriptor(candidate),
+      candidateDescriptor: InspectionDOMHelpers.conciseElementDescriptor(candidate),
       candidatePath: InspectionDOMHelpers.nodePath(candidate),
-      parentDescriptor: parent.map(DOMDebugFormatting.conciseElementDescriptor),
+      parentDescriptor: parent.map(InspectionDOMHelpers.conciseElementDescriptor),
       parentPath: parent.map(InspectionDOMHelpers.nodePath),
-      ancestorChain: candidate.ancestors().map {
-        "\(DOMDebugFormatting.conciseElementDescriptor($0)) @ \(InspectionDOMHelpers.nodePath($0))"
-      },
-      siblingDescriptors: parent.map {
-        $0.children().map {
-          "\(DOMDebugFormatting.conciseElementDescriptor($0)) @ \(InspectionDOMHelpers.nodePath($0))"
-        }
-      } ?? []
+      ancestorChain: DOMTraversal.getNodeAncestors(candidate).map(InspectionDOMHelpers.location),
+      siblingDescriptors: parent?.children().map(InspectionDOMHelpers.location) ?? []
     )
   }
 
   func recordSiblingDecision(
-    sibling: Element,
-    score: Double,
-    bonus: Double,
-    threshold: Double,
-    visible: Bool,
-    decision: String,
-    reason: String,
-    siteRuleDecisionID: String? = nil
+    _ sibling: Element, evaluation: SiblingMerger.Evaluation, threshold: Double, extractionID: String? = nil
   ) {
     currentPass?.siblingDecisions.append(
       InspectionReport.SiblingDecision(
-        descriptor: DOMDebugFormatting.conciseElementDescriptor(sibling),
+        descriptor: InspectionDOMHelpers.conciseElementDescriptor(sibling),
         path: InspectionDOMHelpers.nodePath(sibling),
         tagName: sibling.tagName().lowercased(),
         className: (try? sibling.className()) ?? "",
-        score: score,
-        bonus: bonus,
+        score: evaluation.score,
+        bonus: evaluation.bonus,
         threshold: threshold,
-        isVisible: visible,
-        decision: decision,
-        reason: reason,
-        siteRuleDecisionID: siteRuleDecisionID
+        isVisible: evaluation.visible,
+        decision: extractionID == nil ? (evaluation.shouldAppend ? "append" : "skip") : "extract",
+        reason: extractionID == nil ? evaluation.reason : "site-rule-extract",
+        siteRuleDecisionID: extractionID ?? evaluation.siteRuleDecisionID
       )
     )
   }
@@ -117,76 +104,80 @@ final class InspectionContext {
     result: Element? = nil,
     reason: String
   ) {
-    currentPass?.siteRuleDecisions.append(
-      InspectionReport.SiteRuleDecision(
-        phase: phase,
-        ruleID: ruleID,
-        targetDescriptor: DOMDebugFormatting.conciseElementDescriptor(target),
-        targetPath: InspectionDOMHelpers.nodePath(target),
-        action: action,
-        resultDescriptor: result.map(DOMDebugFormatting.conciseElementDescriptor),
-        resultPath: result.flatMap { $0.parent() != nil ? InspectionDOMHelpers.nodePath($0) : nil },
-        reason: reason
-      )
+    let decision = InspectionReport.SiteRuleDecision(
+      phase: phase,
+      ruleID: ruleID,
+      targetDescriptor: InspectionDOMHelpers.conciseElementDescriptor(target),
+      targetPath: InspectionDOMHelpers.nodePath(target),
+      action: action,
+      resultDescriptor: result.map(InspectionDOMHelpers.conciseElementDescriptor),
+      resultPath: result.flatMap { $0.parent() != nil ? InspectionDOMHelpers.nodePath($0) : nil },
+      reason: reason
     )
+    if currentPass != nil {
+      currentPass?.siteRuleDecisions.append(decision)
+    } else {
+      documentDecisions.append(decision)
+    }
   }
 
   func recordContentSnapshot(articleContent: Element, selectedCandidate: Element, contentLength: Int) {
-    let articleChildren = articleContent.children().map(DOMDebugFormatting.conciseElementDescriptor)
-    let leadingSource: Elements
-    let usesSingleWrapper: Bool
-    let wrapperDescriptor: String?
-    let wrapperPath: String?
-    if articleContent.children().count == 1,
-       let onlyChild = articleContent.children().first,
-       onlyChild.tagName().uppercased() == "DIV"
-    {
-      leadingSource = onlyChild.children()
-      usesSingleWrapper = true
-      wrapperDescriptor = DOMDebugFormatting.conciseElementDescriptor(onlyChild)
-      wrapperPath = InspectionDOMHelpers.nodePath(onlyChild)
-    } else {
-      leadingSource = articleContent.children()
-      usesSingleWrapper = false
-      wrapperDescriptor = nil
-      wrapperPath = nil
-    }
+    let children = articleContent.children()
+    let wrapper = children.count == 1 && children.first?.tagName().lowercased() == "div" ? children.first : nil
     currentPass?.contentSnapshot = InspectionReport.ContentSnapshot(
-      selectedCandidateDescriptor: DOMDebugFormatting.conciseElementDescriptor(selectedCandidate),
+      selectedCandidateDescriptor: InspectionDOMHelpers.conciseElementDescriptor(selectedCandidate),
       selectedCandidatePath: InspectionDOMHelpers.nodePath(selectedCandidate),
-      articleChildCount: articleContent.children().count,
-      articleChildDescriptors: articleChildren,
-      usesSingleWrapper: usesSingleWrapper,
-      wrapperDescriptor: wrapperDescriptor,
-      wrapperPath: wrapperPath,
-      leadingBlocks: Array(leadingSource.prefix(8)).map {
-        InspectionReport.BlockSummary(
-          descriptor: DOMDebugFormatting.conciseElementDescriptor($0),
-          path: InspectionDOMHelpers.nodePath($0),
-          childCount: $0.children().count,
-          textPreview: previewText(for: $0, limit: 80)
-        )
-      },
+      articleChildCount: children.count,
+      articleChildDescriptors: children.map(InspectionDOMHelpers.conciseElementDescriptor),
+      usesSingleWrapper: wrapper != nil,
+      wrapperDescriptor: wrapper.map(InspectionDOMHelpers.conciseElementDescriptor),
+      wrapperPath: wrapper.map(InspectionDOMHelpers.nodePath),
+      leadingBlocks: leadingBlocks(in: wrapper ?? articleContent),
       contentLength: contentLength
     )
   }
 
-  private func previewText(for element: Element, limit: Int) -> String {
-    let raw = ((try? element.text()) ?? "")
-      .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard raw.count > limit else { return raw }
-    return String(raw.prefix(limit)) + "..."
+  private func leadingBlocks(in element: Element) -> [InspectionReport.BlockSummary] {
+    element.children().prefix(8).map {
+      InspectionReport.BlockSummary(
+        descriptor: InspectionDOMHelpers.conciseElementDescriptor($0),
+        path: InspectionDOMHelpers.nodePath($0),
+        childCount: $0.children().count,
+        textPreview: previewText(for: $0, limit: 80)
+      )
+    }
   }
 
-  func endPass(contentLength: Int, accepted: Bool) {
+  private func previewText(for element: Element, limit: Int) -> String {
+    guard let raw = try? element.text() else { return "" }
+    // A single wrapper can span the whole article. Stop after the preview.
+    var preview = ""
+    var space = false
+    for character in raw {
+      if character.isWhitespace {
+        space = !preview.isEmpty
+        continue
+      }
+      if space {
+        preview.append(" ")
+      }
+      preview.append(character)
+      if preview.count > limit {
+        return String(preview.prefix(limit)) + "..."
+      }
+      space = false
+    }
+    return preview
+  }
+
+  func endPass(contentLength: Int) {
     guard let pass = currentPass else { return }
     passes.append(
       InspectionReport.PassAttempt(
-        passNumber: pass.passNumber,
-        activeFlags: flagNames(pass.flagBits),
+        passNumber: pass.pass.rawValue,
+        activeFlags: pass.pass.activeFlags,
         topCandidates: pass.topCandidates,
-        initialWinner: pass.initialWinner,
+        initialWinner: pass.topCandidates.first,
         promotionTrace: pass.promotionTrace,
         finalCandidate: pass.finalCandidate,
         candidateContext: pass.candidateContext,
@@ -195,35 +186,34 @@ final class InspectionContext {
         contentSnapshot: pass.contentSnapshot,
         contentLength: contentLength,
         minimumCharacterCount: charThreshold,
-        isAccepted: accepted
+        preparationSnapshots: pass.preparationSnapshots,
+        isAccepted: contentLength >= charThreshold
       )
     )
     currentPass = nil
   }
 
   func recordCleanupSnapshot(stage: String, articleContent: Element) {
-    cleanupSnapshots.append(
-      InspectionReport.CleanupSnapshot(
-        stage: stage,
-        contentLength: ((try? articleContent.text()) ?? "").count,
-        articleChildCount: articleContent.children().count,
-        articleChildDescriptors: articleContent.children().map(DOMDebugFormatting.conciseElementDescriptor),
-        leadingBlocks: Array(articleContent.children().prefix(8)).map {
-          InspectionReport.BlockSummary(
-            descriptor: DOMDebugFormatting.conciseElementDescriptor($0),
-            path: InspectionDOMHelpers.nodePath($0),
-            childCount: $0.children().count,
-            textPreview: previewText(for: $0, limit: 80)
-          )
-        }
-      )
+    let children = articleContent.children()
+    let snapshot = InspectionReport.CleanupSnapshot(
+      stage: stage,
+      contentLength: ((try? articleContent.text()) ?? "").count,
+      articleChildCount: children.count,
+      articleChildDescriptors: children.map(InspectionDOMHelpers.conciseElementDescriptor),
+      leadingBlocks: leadingBlocks(in: articleContent)
     )
+    if currentPass != nil {
+      currentPass?.preparationSnapshots.append(snapshot)
+    } else {
+      cleanupSnapshots.append(snapshot)
+    }
   }
-
-  // MARK: - Report Construction
 
   func buildReport() -> InspectionReport {
     InspectionReport(
+      selectedPassNumber: selectedPass?.rawValue,
+      selectionReason: selectionReason,
+      documentSiteRuleDecisions: documentDecisions,
       passes: passes,
       finalContentSnapshot: cleanupSnapshots.last.map {
         InspectionReport.FinalContentSnapshot(
@@ -235,19 +225,5 @@ final class InspectionContext {
       },
       cleanupSnapshots: cleanupSnapshots
     )
-  }
-
-  private func flagNames(_ bits: UInt32) -> [String] {
-    var names: [String] = []
-    if bits & Configuration.flagStripUnlikelies != 0 {
-      names.append("STRIP")
-    }
-    if bits & Configuration.flagWeightClasses != 0 {
-      names.append("WEIGHT")
-    }
-    if bits & Configuration.flagCleanConditionally != 0 {
-      names.append("CLEAN")
-    }
-    return names
   }
 }

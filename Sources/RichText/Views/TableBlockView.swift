@@ -10,13 +10,15 @@ struct TableBlockView: View {
   var body: some View {
     ScrollView(.horizontal) {
       Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-        ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
+        ForEach(table.cellBlocks.indices, id: \.self) { rowIndex in
+          let row = table.cellBlocks[rowIndex]
+          let isHeader = table.hasHeaderRow && rowIndex == 0
           GridRow {
-            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-              Text(cell).font(cellFont(isHeader: table.hasHeaderRow && rowIndex == 0))
+            ForEach(row.indices, id: \.self) { column in
+              cell(row[column], isHeader: isHeader)
             }
           }
-          if rowIndex == 0, table.hasHeaderRow {
+          if isHeader {
             Divider()
           }
         }
@@ -27,7 +29,17 @@ struct TableBlockView: View {
     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
   }
 
-  private func cellFont(isHeader: Bool) -> Font {
-    .system(size: style.baseFontSize * 0.9, weight: isHeader ? .semibold : .regular, design: style.fontDesign)
+  private func cell(_ blocks: [ArticleBlock], isHeader: Bool) -> some View {
+    VStack(alignment: .leading, spacing: style.baseFontSize / 3) {
+      ForEach(blocks.indices, id: \.self) { index in
+        if case let .paragraph(text) = blocks[index] {
+          Text(text)
+            .font(.system(size: style.baseFontSize * 0.9, weight: isHeader ? .semibold : .regular, design: style.fontDesign))
+        } else {
+          BlockView(block: blocks[index], style: style)
+            .frame(maxWidth: 280)
+        }
+      }
+    }
   }
 }

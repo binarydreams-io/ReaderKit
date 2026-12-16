@@ -5,7 +5,7 @@
 import Foundation
 import SwiftSoup
 
-protocol SiteRule {
+protocol SiteRule: SendableMetatype {
   static var id: String { get }
 
   /// Apex host(s) this rule targets, matched against a document's source host via
@@ -17,6 +17,8 @@ protocol SiteRule {
   /// them, instead of running all rules against every page and relying on each
   /// rule's own internal content fingerprinting to no-op on the wrong site.
   static var hosts: [String]? { get }
+  /// Additional page-level evidence, checked before the DOM is split into articles.
+  static func matchesLayout(in document: Document) -> Bool
 }
 
 enum SiteRuleHostMatching {
@@ -33,18 +35,16 @@ enum SiteRuleHostMatching {
 }
 
 extension SiteRule {
-  /// Whether this rule applies to a document with the given source host.
-  /// `host` is typically `sourceURL?.host`, already free of scheme/path/port.
-  static func appliesTo(host: String?) -> Bool {
-    SiteRuleHostMatching.matches(hosts, host)
+  static func matchesLayout(in document: Document) -> Bool {
+    true
   }
 }
 
 enum ArticleCleanerSiteRulePhase: String {
   case unwantedElements = "unwanted-elements"
   case preConversion = "pre-conversion"
+  case beforeConditionalCleanup = "before-conditional-cleanup"
   case shareCleanup = "share-cleanup"
-  case postParagraph = "post-paragraph"
   case postProcess = "post-process"
 }
 
@@ -54,20 +54,7 @@ enum SiblingMergeSiteRulePhase: String {
 }
 
 protocol ArticleCleanerSiteRule: SiteRule {
-  static func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws
-}
-
-struct ArticleCleanerSiteRuleContext {
-  let getLinkDensity: (Element) throws -> Double
-  let setNodeTag: ((Element, String) throws -> Element)?
-
-  init(
-    getLinkDensity: @escaping (Element) throws -> Double,
-    setNodeTag: ((Element, String) throws -> Element)? = nil
-  ) {
-    self.getLinkDensity = getLinkDensity
-    self.setNodeTag = setNodeTag
-  }
+  static func clean(_ articleContent: Element) throws
 }
 
 protocol SerializationSiteRule: SiteRule {
@@ -79,17 +66,17 @@ protocol BylineSiteRule: SiteRule {
 }
 
 protocol MetadataBylineSiteRule: SiteRule {
-  static func apply(currentByline: String?, sourceURL: URL?, document: Document) throws -> String?
+  static func apply(currentByline: String?, document: Document) throws -> String?
 }
 
 protocol ExcerptSiteRule: SiteRule {
-  static func apply(currentExcerpt: String?, articleContent: Element, sourceURL: URL?, document: Document) throws -> String?
+  static func apply(currentExcerpt: String?, articleContent: Element) throws -> String?
 }
 
 /// Allows narrow site rules to accept intentionally image-only article content
 /// after cleanup instead of retrying into unrelated surrounding chrome.
 protocol TextlessArticleContentSiteRule: SiteRule {
-  static func shouldKeepTextlessArticleContent(_ articleContent: Element, sourceURL: URL?, document: Document) throws -> Bool
+  static func shouldKeepTextlessArticleContent(_ articleContent: Element) throws -> Bool
 }
 
 protocol ShortContentFallbackSiteRule: SiteRule {
@@ -105,7 +92,7 @@ protocol CandidateProtectionSiteRule: SiteRule {
 }
 
 protocol BylineContainerRetentionSiteRule: SiteRule {
-  static func shouldKeepBylineContainer(_ node: Element, sourceURL: URL?, document: Document) throws -> Bool
+  static func shouldKeepBylineContainer(_ node: Element) throws -> Bool
 }
 
 /// Protects a node from removal as an "unlikely candidate" during early
@@ -135,27 +122,10 @@ protocol SiblingInclusionSiteRule: SiteRule {
   static func shouldIncludeSibling(_ sibling: Element, topCandidate: Element) throws -> Bool?
 }
 
-/// Allows a site rule to extract a sub-element from a sibling and include only that sub-element.
-/// If a rule returns a non-nil element, the full sibling is skipped and the extracted element is
-/// appended to article content instead. Return `nil` to defer to default logic.
+/// Identify material to rescue before removing a container, or to extract
+/// from a preceding sibling that did not qualify for inclusion as a whole.
 protocol SiblingExtractSiteRule: SiteRule {
-  static func extractFromSibling(_ sibling: Element, topCandidate: Element) throws -> SiblingExtractionElement?
-}
-
-/// Result of extracting a sub-element from a sibling.
-///
-/// `preserveAsIs` tells `SiblingMerger` to keep the element's tag as returned
-/// (skipping the usual DIV normalization applied to appended siblings) instead
-/// of the rule having to signal that by writing a throwaway CSS class into the
-/// DOM for `SiblingMerger` to sniff and strip back out later.
-struct SiblingExtractionElement {
-  let element: Element
-  let preserveAsIs: Bool
-
-  init(_ element: Element, preserveAsIs: Bool = false) {
-    self.element = element
-    self.preserveAsIs = preserveAsIs
-  }
+  static func extract(from container: Element, beforeRemoval: Bool) throws -> Element?
 }
 
 /// Runs before candidate scoring to prune known noise containers from the document.
@@ -165,5 +135,6 @@ struct SiblingExtractionElement {
 /// on already-extracted content), rules of this type modify the document in place
 /// so the noise never enters the candidate pool.
 protocol PreExtractionDocumentRule: SiteRule {
-  static func apply(to document: Document, sourceURL: URL?) throws
+  /// Returns true only if the document was changed.
+  static func apply(to document: Document, sourceURL: URL?) throws -> Bool
 }

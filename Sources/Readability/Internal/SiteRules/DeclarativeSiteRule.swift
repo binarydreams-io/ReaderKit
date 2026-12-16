@@ -70,8 +70,7 @@ struct DeclarativeSiteRule {
       // Reversed so removing a match never disturbs the position of a
       // not-yet-visited ancestor match within the same snapshot.
       for element in try root.select(step.selector).array().reversed() {
-        guard element.parent() != nil else { continue }
-        guard try step.guards.allSatisfy({ try matches($0, element) }) else { continue }
+        guard element.parent() != nil, try step.guards.allSatisfy({ try matches($0, element) }) else { continue }
         try perform(step.action, on: element)
       }
     }

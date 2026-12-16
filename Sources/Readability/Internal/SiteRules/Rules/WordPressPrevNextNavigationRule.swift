@@ -18,7 +18,7 @@ enum WordPressPrevNextNavigationRule: ArticleCleanerSiteRule {
   static let id = "wordpress-prev-next-navigation"
   static let hosts: [String]? = nil
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for container in try articleContent.select("div").reversed() {
       guard container.parent() != nil else { continue }
       if (try? container.select("img, picture, figure, video, iframe, object, embed, table").isEmpty()) == false {

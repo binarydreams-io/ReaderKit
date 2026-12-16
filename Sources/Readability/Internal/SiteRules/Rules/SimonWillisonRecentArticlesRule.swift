@@ -17,7 +17,7 @@ enum SimonWillisonRecentArticlesRule: ArticleCleanerSiteRule {
   static let id = "simonwillison-recent-articles"
   static let hosts: [String]? = ["simonwillison.net"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     let quoteMetaText = ((try? articleContent.select("div#secondary").first()?.text()) ?? "")
       .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,0 +1,17 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Open video" : {
+      "comment" : "VoiceOver label for a video card that has no title.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть видео"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

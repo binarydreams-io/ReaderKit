@@ -11,6 +11,80 @@ import Testing
 @Suite("DOM Traversal Tests")
 struct DOMTraversalTests {
 
+  // MARK: - isPhrasingContent Tests
+
+  @Test
+  func `isPhrasingContent returns true for text nodes`() throws {
+    let html = "<p>Text</p>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let p = try #require(doc.select("p").first())
+
+    // The text node inside p is phrasing content
+    let textNodes = p.textNodes()
+    #expect(textNodes.count > 0)
+    for textNode in textNodes {
+      #expect(DOMTraversal.isPhrasingContent(textNode) == true)
+    }
+  }
+
+  @Test
+  func `isPhrasingContent returns true for inline elements`() throws {
+    let html = "<p><span>Text</span><strong>Bold</strong></p>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let span = try #require(doc.select("span").first())
+    let strong = try #require(doc.select("strong").first())
+
+    #expect(DOMTraversal.isPhrasingContent(span) == true)
+    #expect(DOMTraversal.isPhrasingContent(strong) == true)
+  }
+
+  @Test
+  func `isPhrasingContent returns false for block elements`() throws {
+    let html = "<div><p>Text</p></div>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let p = try #require(doc.select("p").first())
+
+    #expect(DOMTraversal.isPhrasingContent(p) == false)
+  }
+
+  @Test
+  func `isPhrasingContent handles A with phrasing children`() throws {
+    let html = "<a href='#'><span>Text</span></a>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let a = try #require(doc.select("a").first())
+
+    #expect(DOMTraversal.isPhrasingContent(a) == true)
+  }
+
+  // MARK: - hasChildBlockElement Tests
+
+  @Test
+  func `hasChildBlockElement detects block children`() throws {
+    let html = "<div><p>Text</p></div>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let div = try #require(doc.select("div").first())
+
+    #expect(DOMTraversal.hasChildBlockElement(div) == true)
+  }
+
+  @Test
+  func `hasChildBlockElement returns false for inline only`() throws {
+    let html = "<div><span>Text</span><em>Em</em></div>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let div = try #require(doc.select("div").first())
+
+    #expect(DOMTraversal.hasChildBlockElement(div) == false)
+  }
+
+  @Test
+  func `hasChildBlockElement checks nested elements`() throws {
+    let html = "<div><span><p>Nested</p></span></div>"
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let div = try #require(doc.select("div").first())
+
+    #expect(DOMTraversal.hasChildBlockElement(div) == true)
+  }
+
   // MARK: - getNextNode Tests
 
   @Test
@@ -340,41 +414,5 @@ struct DOMTraversalTests {
     let isWhitespace = DOMTraversal.isWhitespace(br)
 
     #expect(isWhitespace == true)
-  }
-
-  // MARK: - Element Extension Tests
-
-  @Test
-  func `Element.nextNode works`() throws {
-    let html = "<div><p>Test</p></div>"
-    let doc = try SwiftSoup.parse(html)
-    let div = try #require(doc.select("div").first())
-
-    let next = div.nextNode()
-
-    #expect(next?.tagName().lowercased() == "p")
-  }
-
-  @Test
-  func `Element.ancestors works`() throws {
-    let html = "<div><p>Test</p></div>"
-    let doc = try SwiftSoup.parse(html)
-    let p = try #require(doc.select("p").first())
-
-    let ancestors = p.ancestors()
-
-    // SwiftSoup parses with html and body wrapper
-    #expect(ancestors.count >= 2)
-  }
-
-  @Test
-  func `Element.hasAncestor works`() throws {
-    let html = "<article><div><p>Test</p></div></article>"
-    let doc = try SwiftSoup.parse(html)
-    let p = try #require(doc.select("p").first())
-
-    let hasArticle = p.hasAncestor(tagName: "article")
-
-    #expect(hasArticle == true)
   }
 }

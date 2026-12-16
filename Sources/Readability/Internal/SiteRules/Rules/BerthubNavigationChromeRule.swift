@@ -17,7 +17,7 @@ enum BerthubNavigationChromeRule: ArticleCleanerSiteRule {
   static let id = "berthub-navigation-chrome"
   static let hosts: [String]? = ["berthub.eu"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for nav in try articleContent.select("nav#main-menu[aria-label=\"Main Menu\"]") {
       let hasSkipLink = (try? nav.select("a.screen-reader-text[href=\"#content\"]").isEmpty()) == false
       guard hasSkipLink else { continue }

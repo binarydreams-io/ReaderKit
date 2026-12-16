@@ -329,3 +329,32 @@ struct ReadabilityTests {
     #expect(!result.textContent.contains("full functionality"))
   }
 }
+
+@Suite("Page title fallback")
+struct TitleExtractionTests {
+  @Test(arguments: [
+    ("", "A meaningful heading", "A meaningful heading"),
+    ("One two three four five | Journal", "Other", "One two three four five"),
+    ("A short post | Journal", "Other", "A short post | Journal"),
+    ("Journal: One two three four five", "Other", "One two three four five"),
+    ("Journal: One two three four five", "Journal: One two three four five", "Journal: One two three four five"),
+    ("One two three four five six: A second part in detail", "Other", "One two three four five six: A second part in detail"),
+    ("One two three / Site", "Other", "One two three"),
+    ("Post", "A meaningful heading for a longer article", "A meaningful heading for a longer article")
+  ])
+  func `title rules preserve short and exact heading matches`(title: String, heading: String, expected: String) throws {
+    let page = try Readability(html: "<title>\(title)</title><h1>\(heading)</h1>")
+    #expect(try page.extractTitle() == expected)
+  }
+}
+
+extension ReadabilityTests {
+  @Test
+  func `a cancelled task can skip HTML parsing`() async {
+    let task = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      _ = try Readability(html: "<p>Example</p>")
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+  }
+}

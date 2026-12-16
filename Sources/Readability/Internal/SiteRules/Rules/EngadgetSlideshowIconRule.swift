@@ -17,43 +17,27 @@ enum EngadgetSlideshowIconRule: ArticleCleanerSiteRule {
   static let id = "engadget-slideshow-icon"
   static let hosts: [String]? = ["engadget.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
-    for thumbs in try articleContent.select("[data-engadget-slideshow-id] ul").reversed() {
-      try thumbs.remove()
-    }
-
+  static func clean(_ articleContent: Element) throws {
+    try articleContent.select("[data-engadget-slideshow-id] ul").remove()
     for badge in try articleContent.select("div:has(svg use)").reversed() {
-      let use = try badge.select("svg use")
-      let hasSlideshow = use.array().contains {
-        ((try? $0.attr("xlink:href")) ?? "").lowercased() == "#icon-slideshow"
-      }
-      guard hasSlideshow else { continue }
-
-      let text = ((try? DOMHelpers.getInnerText(badge)) ?? "")
-        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      if text.range(of: "^[0-9]{1,3}$", options: .regularExpression) != nil {
-        try badge.remove()
-        continue
-      }
+      guard try badge.select("svg use").contains(where: isSlideshowIcon),
+            !DOMHelpers.containsArticleMedia(badge),
+            try DOMHelpers.getInnerText(badge).wholeMatch(of: /[0-9]{1,3}/) != nil else { continue }
+      try badge.remove()
     }
-
-    for use in try articleContent.select("svg use").reversed() {
-      let href = ((try? use.attr("xlink:href")) ?? "").lowercased()
-      guard href == "#icon-slideshow" else { continue }
-      if let svg = use.parent() {
-        try svg.remove()
-      }
+    for icon in try articleContent.select("svg use").reversed() where try isSlideshowIcon(icon) {
+      try icon.parent()?.remove()
     }
-
-    for div in try articleContent.select("div").reversed() {
-      guard div.parent() != nil else { continue }
-      guard div.children().count == 1, let child = div.children().first else { continue }
-      guard child.tagName().lowercased() == "p" else { continue }
-      let text = ((try? DOMHelpers.getInnerText(child)) ?? "").lowercased()
+    for div in try DOMHelpers.selectExcludingRoot("div", in: articleContent).reversed() {
+      guard DOMTraversal.hasSingleTagInsideElement(div, tag: "p"), let paragraph = div.children().first else { continue }
+      let text = try DOMHelpers.getInnerText(paragraph).lowercased()
       if text.contains("from"), text.contains("$") {
-        try div.replaceWith(child)
+        try div.replaceWith(paragraph)
       }
     }
+  }
+
+  private static func isSlideshowIcon(_ element: Element) throws -> Bool {
+    try element.attr("xlink:href").lowercased() == "#icon-slideshow"
   }
 }

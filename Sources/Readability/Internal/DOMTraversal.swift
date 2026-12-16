@@ -50,10 +50,8 @@ enum DOMTraversal {
     guard let node else { return nil }
 
     // First check for kids if those aren't being ignored
-    if !ignoreSelfAndKids {
-      if let firstChild = node.children().first {
-        return firstChild
-      }
+    if !ignoreSelfAndKids, let firstChild = node.children().first {
+      return firstChild
     }
 
     // Then for siblings
@@ -152,24 +150,57 @@ enum DOMTraversal {
   static func hasSingleTagInsideElement(_ element: Element, tag: String) -> Bool {
     let children = element.children()
 
-    // Should have exactly 1 element child with given tag
-    guard children.count == 1,
-          children.first?.tagName().uppercased() == tag.uppercased()
-    else {
-      return false
-    }
+    return children.count == 1 && children.first?.tagName().uppercased() == tag.uppercased()
+      && element.textNodes().allSatisfy(isWhitespace)
+  }
 
-    // And should have no text nodes with real content
-    // Check textNodes for text content
-    let textNodes = element.textNodes()
-    for textNode in textNodes {
-      let trimmed = textNode.text().trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty {
-        return false
+  private static let blockTags = Set(Configuration.divToPElements)
+
+  static func hasChildBlockElement(_ element: Element) -> Bool {
+    element.children().contains { blockTags.contains($0.tagName().uppercased()) || hasChildBlockElement($0) }
+  }
+
+  /// Group contiguous inline nodes once. Comments are invisible boundaries
+  /// inside a run (some publishers put one between every word).
+  static func wrapPhrasingContent(in element: Element) throws {
+    let children = element.getChildNodes()
+    var run: [Node] = []
+
+    func finishRun(before next: Node?) throws {
+      defer { run.removeAll(keepingCapacity: true) }
+      var content = run[...]
+      while let first = content.first, isWhitespace(first) {
+        try first.remove()
+        content = content.dropFirst()
+      }
+      while let last = content.last, isWhitespace(last) {
+        try last.remove()
+        content = content.dropLast()
+      }
+      guard !content.isEmpty else { return }
+      let paragraph = try (element.ownerDocument() ?? Document("")).createElement("p")
+      if let next {
+        try next.before(paragraph)
+      } else {
+        try element.appendChild(paragraph)
+      }
+      for node in content {
+        try paragraph.appendChild(node)
       }
     }
 
-    return true
+    for child in children {
+      if child is Comment {
+        try child.remove()
+      } else if isPhrasingContent(child) {
+        run.append(child)
+      } else if !run.isEmpty {
+        try finishRun(before: child)
+      }
+    }
+    if !run.isEmpty {
+      try finishRun(before: nil)
+    }
   }
 
   /// Check if element has no meaningful content
@@ -205,36 +236,11 @@ enum DOMTraversal {
   /// - Returns: True if node is whitespace
   static func isWhitespace(_ node: Node) -> Bool {
     if let textNode = node as? TextNode {
-      return textNode.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      return textNode.getWholeText().unicodeScalars.allSatisfy { [9, 10, 12, 13, 32].contains($0.value) }
     }
     if let element = node as? Element {
       return element.tagName().lowercased() == "br"
     }
     return false
-  }
-}
-
-// MARK: - Element Extension for Convenience
-
-extension Element {
-  /// Get the next element in depth-first traversal
-  func nextNode(ignoreSelfAndKids: Bool = false) -> Element? {
-    DOMTraversal.getNextNode(self, ignoreSelfAndKids: ignoreSelfAndKids)
-  }
-
-  /// Remove this element and get the next element for traversal
-  @discardableResult
-  func removeAndGetNext() -> Element? {
-    DOMTraversal.removeAndGetNext(self)
-  }
-
-  /// Get ancestors of this element
-  func ancestors(maxDepth: Int = 0) -> [Element] {
-    DOMTraversal.getNodeAncestors(self, maxDepth: maxDepth)
-  }
-
-  /// Check if this element has an ancestor with the given tag
-  func hasAncestor(tagName: String, maxDepth: Int = 3, filter: ((Element) -> Bool)? = nil) -> Bool {
-    DOMTraversal.hasAncestorTag(self, tagName: tagName, maxDepth: maxDepth, filter: filter)
   }
 }

@@ -7,3 +7,8 @@ Tests/ReadabilityTests/StringHTMLTests.swift
 Sources/Readability/Internal/SiteRules/Rules/TelegramPostRule.swift
 Tests/ReadabilityTests/TelegramPostRuleTests.swift
 Tests/ReadabilityTests/ReadabilityResultTests.swift
+Tests/ReadabilityTests/SiteRules/SiteCleanupTests.swift
+Tests/ReadabilityTests/SiteRules/SiteCandidateTests.swift
+Tests/ReadabilityTests/SiteRules/SiteSerializationTests.swift
+Tests/ReadabilityTests/SiteRules/SourceBylineTests.swift
+Tests/ReadabilityTests/ArticlePreservationTests.swift

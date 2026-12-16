@@ -10,35 +10,17 @@ extension Readability {
   // MARK: - Document Preparation
 
   func unwrapNoscriptImages() throws {
-    let imgs = try doc.select("img")
-    for img in imgs {
-      var keep = false
-      if let attrs = img.getAttributes() {
-        for attr in attrs {
-          let key = attr.getKey().lowercased()
-          if key == "src" || key == "srcset" || key == "data-src" || key == "data-srcset" {
-            keep = true
-            break
-          }
-          if attr.getValue().range(of: "\\.(jpg|jpeg|png|webp)", options: [.regularExpression, .caseInsensitive]) != nil {
-            keep = true
-            break
-          }
-        }
-      }
-
-      if !keep {
-        try img.remove()
+    for image in try doc.select("img") where !image.hasAttr("src") && !image.hasAttr("srcset") {
+      let sources = DOMHelpers.lazyImageSources(in: image)
+      if sources.src == nil, sources.srcset == nil {
+        try image.remove()
       }
     }
 
     let noscripts = try doc.select("noscript")
     for noscript in noscripts {
-      guard let extractedImage = try extractSingleImage(fromNoscript: noscript) else {
-        continue
-      }
-
-      guard let prevElement = try? noscript.previousElementSibling(),
+      guard let extractedImage = try extractSingleImage(fromNoscript: noscript),
+            let prevElement = try? noscript.previousElementSibling(),
             isSingleImage(prevElement)
       else {
         continue
@@ -90,19 +72,16 @@ extension Readability {
 
     let warningText = try DOMHelpers.getInnerText(fragmentBody).lowercased()
     guard !warningText.isEmpty,
-          !looksLikeNoscriptWarning(warningText)
+          !looksLikeNoscriptWarning(warningText),
+          let semanticRoot = try readableNoscriptSemanticRoot(in: fragmentBody)
     else {
-      return nil
-    }
-
-    guard let semanticRoot = try readableNoscriptSemanticRoot(in: fragmentBody) else {
       return nil
     }
 
     let threshold = max(options.minimumCharacterCount, Configuration.defaultCharThreshold)
     let textLength = try DOMHelpers.getInnerText(semanticRoot).count
     let paragraphCount = try semanticRoot.select("p").count
-    let linkDensity = try getLinkDensity(semanticRoot)
+    let linkDensity = try DOMHelpers.getLinkDensity(semanticRoot, knownTextLength: textLength)
 
     guard textLength >= threshold,
           paragraphCount >= 5,
@@ -149,10 +128,6 @@ extension Readability {
       "modern browser"
     ]
     return warningPhrases.contains { text.contains($0) }
-  }
-
-  private func getLinkDensity(_ element: Element) throws -> Double {
-    try DOMHelpers.getLinkDensity(element)
   }
 
   private func extractSingleImage(fromNoscript noscript: Element) throws -> Element? {
@@ -216,18 +191,12 @@ extension Readability {
   func prepDocument() throws {
     // Keep media/embed nodes for later scoring/cleaning. Mozilla only strips
     // style tags at prep stage and defers iframe/embed pruning to article cleaning.
-    let elementsToRemove = try doc.select("script, style, noscript, object, embed, template")
+    let elementsToRemove = try doc.select("script, style, noscript, template")
     try elementsToRemove.remove()
 
-    try removeHiddenElements()
+    try VisibilityRules.removeHiddenElements(from: doc)
     try replaceBrs()
     try replaceFontTags()
-  }
-
-  /// Remove hidden elements from the document
-  /// Handles aria-hidden, hidden attribute, display:none, and visibility:hidden
-  private func removeHiddenElements() throws {
-    try VisibilityRules.removeHiddenElements(from: doc)
   }
 
   /// Replaces 2 or more successive <br> elements with a single <p>.
@@ -261,16 +230,15 @@ extension Readability {
         next = p.nextSibling()
         while let current = next {
           // If we've hit another <br><br>, we're done adding children to this <p>
-          if current.nodeName().lowercased() == "br" {
-            if let nextElem = nextNode(current.nextSibling()),
-               nextElem.nodeName().lowercased() == "br"
-            {
-              break
-            }
+          if current.nodeName().lowercased() == "br",
+             let nextElem = nextNode(current.nextSibling()),
+             nextElem.nodeName().lowercased() == "br"
+          {
+            break
           }
 
           // Only add phrasing content
-          if !isPhrasingContent(current) {
+          if !DOMTraversal.isPhrasingContent(current) {
             break
           }
 
@@ -310,10 +278,8 @@ extension Readability {
         return n
       }
       // If it's a text node with non-whitespace content, return it
-      if let textNode = n as? TextNode {
-        if !textNode.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          return n
-        }
+      if let textNode = n as? TextNode, !textNode.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return n
       }
       // Skip whitespace text nodes and move to next sibling
       current = n.nextSibling()
@@ -322,10 +288,6 @@ extension Readability {
   }
 
   /// Check if node is phrasing content (inline content)
-  private func isPhrasingContent(_ node: Node) -> Bool {
-    DOMTraversal.isPhrasingContent(node)
-  }
-
   private func replaceFontTags() throws {
     let fonts = try doc.select("font")
     for font in fonts {

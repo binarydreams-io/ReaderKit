@@ -10,20 +10,18 @@ import SwiftSoup
 /// SiteRule Metadata:
 /// - Scope: eHow author profile module
 /// - Phase: byline extraction container retention
-/// - Trigger: host contains `ehow` and enclosing `div[data-type=AuthorProfile]`
+/// - Trigger: enclosing `div[data-type=AuthorProfile]`
 /// - Evidence: `realworld/ehow-1`, `realworld/ehow-2`
 /// - Risk if misplaced: author profile block gets removed after byline extraction
 enum EHowAuthorProfileBylineRetentionRule: BylineContainerRetentionSiteRule {
   static let id = "ehow-author-profile-byline-retention"
   static let hosts: [String]? = ["ehow.com"]
 
-  static func shouldKeepBylineContainer(_ node: Element, sourceURL: URL?, document _: Document) throws -> Bool {
-    let host = sourceURL?.host?.lowercased() ?? ""
-    guard host.contains("ehow") else { return false }
+  static func shouldKeepBylineContainer(_ node: Element) throws -> Bool {
     guard let profile = enclosingAuthorProfile(for: node) else { return false }
 
     let hasAvatarImage = try (profile.select("img").isEmpty()) == false
-    let hasTime = try (profile.select("time[datetime], time").isEmpty()) == false
+    let hasTime = try (profile.select("time").isEmpty()) == false
     return hasAvatarImage && hasTime
   }
 

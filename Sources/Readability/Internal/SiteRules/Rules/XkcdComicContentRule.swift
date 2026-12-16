@@ -3,6 +3,7 @@
 // Modified by Binary Dreams, LLC.
 
 import Foundation
+import ReaderKitMedia
 import SwiftSoup
 
 /// Selects the actual xkcd comic container instead of the site footer.
@@ -53,7 +54,7 @@ enum XkcdComicChromeCleanupRule: ArticleCleanerSiteRule {
   static let id = "xkcd-comic-chrome-cleanup"
   static let hosts: [String]? = ["xkcd.com"]
 
-  static func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     guard let middleContainer = try articleContent.select("#middleContainer").first(),
           hasComicImage(in: middleContainer)
     else {
@@ -87,7 +88,7 @@ enum XkcdTextlessComicContentRule: TextlessArticleContentSiteRule {
   static let id = "xkcd-textless-comic-content"
   static let hosts: [String]? = ["xkcd.com"]
 
-  static func shouldKeepTextlessArticleContent(_ articleContent: Element, sourceURL: URL?, document: Document) throws -> Bool {
+  static func shouldKeepTextlessArticleContent(_ articleContent: Element) throws -> Bool {
     guard let middleContainer = try articleContent.select("#middleContainer").first() else {
       return false
     }
@@ -100,7 +101,7 @@ enum XkcdComicExcerptRule: ExcerptSiteRule {
   static let id = "xkcd-comic-excerpt"
   static let hosts: [String]? = ["xkcd.com"]
 
-  static func apply(currentExcerpt: String?, articleContent: Element, sourceURL: URL?, document: Document) throws -> String? {
+  static func apply(currentExcerpt: String?, articleContent: Element) throws -> String? {
     guard let middleContainer = try articleContent.select("#middleContainer").first(),
           hasComicImage(in: middleContainer),
           try middleContainer.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -134,7 +135,7 @@ enum XkcdComicImageSourceRule: SerializationSiteRule {
 }
 
 private func findMiddleContainer(near candidate: Element) -> Element? {
-  let chain = [candidate] + candidate.ancestors(maxDepth: 6)
+  let chain = [candidate] + DOMTraversal.getNodeAncestors(candidate, maxDepth: 6)
 
   for node in chain {
     if node.id().trimmingCharacters(in: .whitespacesAndNewlines) == "middleContainer" {
@@ -180,16 +181,7 @@ private func isComicImage(_ image: Element) -> Bool {
 }
 
 private func twoXURL(from srcset: String) -> String? {
-  for candidate in srcset.split(separator: ",") {
-    let parts = candidate.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" })
-    guard parts.count >= 2,
-          parts[1] == "2x"
-    else {
-      continue
-    }
-    return String(parts[0])
-  }
-  return nil
+  ImageSource.candidates(in: srcset).first { $0.descriptor == "2x" }.map { String($0.url) }
 }
 
 private func hasXkcdFooterSibling(_ middleContainer: Element) -> Bool {

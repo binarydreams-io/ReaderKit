@@ -18,7 +18,7 @@ enum SubstackDiscussionFooterRule: ArticleCleanerSiteRule {
   static let id = "substack-discussion-footer"
   static let hosts: [String]? = ["substack.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     try removeDiscussionModule(from: articleContent)
     try removeSubscribeFooter(from: articleContent)
     try removeEmptyTopPostsFooter(from: articleContent)

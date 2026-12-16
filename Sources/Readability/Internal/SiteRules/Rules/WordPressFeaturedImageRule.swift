@@ -16,10 +16,7 @@ enum WordPressFeaturedImageRule: SiblingInclusionSiteRule {
   static let hosts: [String]? = nil
 
   static func shouldIncludeSibling(_ sibling: Element, topCandidate: Element) throws -> Bool? {
-    guard sibling.tagName().lowercased() == "figure" else { return nil }
-    let className = (try? sibling.className()) ?? ""
-    guard className.contains("wp-block-post-featured-image") else { return nil }
-    guard DOMHelpers.isProbablyVisible(sibling) else { return nil }
+    guard sibling.tagName().lowercased() == "figure", sibling.hasClass("wp-block-post-featured-image"), DOMHelpers.isProbablyVisible(sibling) else { return nil }
     return true
   }
 }
@@ -37,12 +34,10 @@ enum WordPressFeaturedImageExtractRule: SiblingExtractSiteRule {
   static let id = "wordpress-featured-image-extract"
   static let hosts: [String]? = nil
 
-  static func extractFromSibling(_ sibling: Element, topCandidate: Element) throws -> SiblingExtractionElement? {
-    guard sibling.tagName().lowercased() == "div" else { return nil }
-    guard let figure = try sibling.select("figure.wp-block-post-featured-image").first() else { return nil }
-    guard DOMHelpers.isProbablyVisible(figure) else { return nil }
-    let doc = try sibling.ownerDocument() ?? SwiftSoup.parse("")
-    let clone = try DOMHelpers.cloneElement(figure, in: doc)
-    return SiblingExtractionElement(clone, preserveAsIs: true)
+  static func extract(from container: Element, beforeRemoval: Bool) throws -> Element? {
+    guard beforeRemoval || container.tagName().lowercased() == "div",
+          let figure = try container.select("figure.wp-block-post-featured-image").first(),
+          figure !== container, DOMHelpers.isProbablyVisible(figure) else { return nil }
+    return figure
   }
 }

@@ -18,104 +18,47 @@ enum TelegraphCaptionOnlyFigureRule: SerializationSiteRule {
   static let hosts: [String]? = ["telegraph.co.uk"]
 
   static func apply(to articleContent: Element) throws {
-    var removedTelegraphCaptionFigure = false
+    var removedCaption = false
     for figure in try articleContent.select("figure").reversed() {
-      let hasMedia = (try? figure.select("img, picture, video, iframe, object, embed, svg").isEmpty()) == false
-      if hasMedia {
-        continue
-      }
-      let hasCaption = (try? figure.select("figcaption > span[itemprop=caption]").isEmpty()) == false
-      let hasCopyrightHolder = (try? figure.select("figcaption > span[itemprop=copyrightHolder]").isEmpty()) == false
-      if !hasCaption || !hasCopyrightHolder {
-        continue
-      }
-      removedTelegraphCaptionFigure = true
+      guard try !containsMedia(figure),
+            try !figure.select("figcaption > span[itemprop=caption]").isEmpty(),
+            try !figure.select("figcaption > span[itemprop=copyrightHolder]").isEmpty() else { continue }
 
-      let previous = try? figure.previousElementSibling()
-      let next = try? figure.nextElementSibling()
+      let siblings = try [figure.previousElementSibling(), figure.nextElementSibling()]
       let parent = figure.parent()
       try figure.remove()
-
-      for sibling in [previous, next] {
-        guard let paragraph = sibling,
-              paragraph.tagName().lowercased() == "p" else { continue }
-        let text = ((try? DOMHelpers.getInnerText(paragraph)) ?? "")
-          .replacingOccurrences(of: "\u{00A0}", with: " ")
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
-          try paragraph.remove()
-        }
+      removedCaption = true
+      for case let paragraph? in siblings where try isEmptyParagraph(paragraph) {
+        try paragraph.remove()
       }
-
-      if let parent,
-         parent.tagName().lowercased() == "div",
-         DOMTraversal.isElementWithoutContent(parent)
+      if let parent, parent !== articleContent, parent.tagName().lowercased() == "div",
+         !DOMHelpers.hasContainerIdentity(parent), DOMTraversal.isElementWithoutContent(parent)
       {
         try parent.remove()
       }
-
-      for sibling in [previous?.parent(), next?.parent()] {
-        guard let wrapper = sibling,
-              wrapper.tagName().lowercased() == "div" else { continue }
-        let hasIdentity = !wrapper.id().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-          !((try? wrapper.className()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasIdentity {
-          continue
-        }
-        let children = wrapper.children().array()
-        let allEmptyParagraphs = !children.isEmpty && children.allSatisfy { child in
-          guard child.tagName().lowercased() == "p" else { return false }
-          let text = ((try? DOMHelpers.getInnerText(child)) ?? "")
-            .replacingOccurrences(of: "\u{00A0}", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-          return text.isEmpty
-        }
-        if allEmptyParagraphs {
-          try wrapper.remove()
-        }
-      }
     }
 
-    // Telegraph body image wrappers can become empty after media/caption
-    // cleanup. Drop those shells before class stripping so they do not
-    // survive as `<div><p></p></div>` in the final serialized HTML.
-    for imageWrapper in try articleContent.select("div.articleBodyImage").reversed() {
-      let hasMedia = (try? imageWrapper.select("img, picture, video, iframe, object, embed, svg").isEmpty()) == false
-      if hasMedia {
-        continue
-      }
-
-      let text = ((try? DOMHelpers.getInnerText(imageWrapper)) ?? "")
-        .replacingOccurrences(of: "\u{00A0}", with: " ")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      if !text.isEmpty {
-        continue
-      }
-
-      try imageWrapper.remove()
-    }
-
-    guard removedTelegraphCaptionFigure else { return }
-
-    for div in try articleContent.select("div").reversed() {
-      if div.id().hasPrefix("readability") {
-        continue
-      }
-      let className = ((try? div.className()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      if !className.isEmpty {
-        continue
-      }
-      let children = div.children().array()
-      let allEmptyParagraphs = !children.isEmpty && children.allSatisfy { child in
-        guard child.tagName().lowercased() == "p" else { return false }
-        let text = ((try? DOMHelpers.getInnerText(child)) ?? "")
-          .replacingOccurrences(of: "\u{00A0}", with: " ")
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty
-      }
-      if allEmptyParagraphs {
-        try div.remove()
+    for wrapper in try articleContent.select("div.articleBodyImage").reversed() {
+      if try !containsMedia(wrapper), try DOMHelpers.getInnerText(wrapper).isEmpty {
+        try wrapper.remove()
       }
     }
+    guard removedCaption else { return }
+    for wrapper in try DOMHelpers.selectExcludingRoot("div", in: articleContent).reversed() {
+      guard !DOMHelpers.hasContainerIdentity(wrapper), wrapper.ownText().isEmpty else { continue }
+      let children = wrapper.children()
+      if !children.isEmpty(), try children.allSatisfy(isEmptyParagraph) {
+        try wrapper.remove()
+      }
+    }
+  }
+
+  private static func containsMedia(_ node: Element) throws -> Bool {
+    try !node.select("img, picture, audio, video, iframe, object, embed, svg").isEmpty()
+  }
+
+  private static func isEmptyParagraph(_ element: Element) throws -> Bool {
+    guard element.tagName().lowercased() == "p", try !containsMedia(element) else { return false }
+    return try DOMHelpers.getInnerText(element).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 }

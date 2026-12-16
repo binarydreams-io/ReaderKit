@@ -17,7 +17,7 @@ enum AntirezLeadingInfoRule: ArticleCleanerSiteRule {
   static let id = "antirez-leading-info"
   static let hosts: [String]? = ["antirez.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for info in try articleContent.select("span").reversed() {
       guard try AntirezRuleHelpers.isArticleMetadataInfoNode(info) else { continue }
       try info.remove()

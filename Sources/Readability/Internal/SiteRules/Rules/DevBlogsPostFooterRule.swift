@@ -34,18 +34,8 @@ enum DevBlogsPostFooterRule: SiblingInclusionSiteRule {
   static func shouldIncludeSibling(_ sibling: Element, topCandidate: Element) throws -> Bool? {
     guard topCandidate.tagName().lowercased() == "div",
           topCandidate.id() == "single-wrapper",
-          topCandidate.hasClass("container-three-column-post")
-    else {
-      return nil
-    }
-
-    guard let document = topCandidate.ownerDocument(),
-          isDevBlogsEvoDocument(document)
-    else {
-      return nil
-    }
-
-    guard sibling.tagName().lowercased() == "div",
+          topCandidate.hasClass("container-three-column-post"),
+          sibling.tagName().lowercased() == "div",
           sibling.hasClass("container-three-column-post"),
           sibling !== topCandidate,
           followsTopCandidate(sibling, topCandidate: topCandidate),
@@ -57,16 +47,8 @@ enum DevBlogsPostFooterRule: SiblingInclusionSiteRule {
     return false
   }
 
-  private static func isDevBlogsEvoDocument(_ document: Document) -> Bool {
-    if (try? document.select("body.wp-theme-devblogs-evo").isEmpty()) == false {
-      return true
-    }
-
-    let urlSignals = [
-      (try? document.select("link[rel=canonical]").first()?.attr("href")) ?? "",
-      (try? document.select("meta[property=og:url]").first()?.attr("content")) ?? ""
-    ]
-    return urlSignals.contains { $0.lowercased().contains("devblogs.microsoft.com") }
+  static func matchesLayout(in document: Document) -> Bool {
+    DevBlogsArticleCandidateRule.matchesLayout(in: document)
   }
 
   private static func followsTopCandidate(_ sibling: Element, topCandidate: Element) -> Bool {

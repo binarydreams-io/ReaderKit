@@ -49,12 +49,15 @@ enum VisibilityRules {
     return false
   }
 
-  /// Remove hidden nodes from a subtree using strict removal rules.
+  /// Stop at each hidden ancestor. Its descendants are already outside the
+  /// article, and inspecting them can materialize large attribute values.
   static func removeHiddenElements(from root: Element) throws {
-    let candidates = try root.select("[hidden], [aria-hidden=true], *[style]")
-    for element in candidates {
+    var pending = [root]
+    while let element = pending.popLast() {
       if shouldRemoveAsHidden(element) {
         try element.remove()
+      } else {
+        pending.append(contentsOf: element.children())
       }
     }
   }
@@ -81,10 +84,20 @@ enum VisibilityRules {
   }
 
   private static func hasStyleHidden(_ element: Element) -> Bool {
-    guard let style = try? element.attr("style").lowercased() else {
-      return false
+    guard element.hasAttr("style"), let style = try? element.attr("style") else { return false }
+    let whitespace = CharacterSet(charactersIn: " \t\n\r\u{C}")
+    for declaration in style.lowercased().split(separator: ";") {
+      let pair = declaration.split(separator: ":", maxSplits: 1)
+      guard pair.count == 2 else { continue }
+      let property = pair[0].trimmingCharacters(in: whitespace)
+      guard property == "display" || property == "visibility" else { continue }
+      let parts = pair[1].split(separator: "!", maxSplits: 1, omittingEmptySubsequences: false)
+      guard parts.count == 1 || parts[1].trimmingCharacters(in: whitespace) == "important" else { continue }
+      let value = parts[0].trimmingCharacters(in: whitespace)
+      if value == (property == "display" ? "none" : "hidden") {
+        return true
+      }
     }
-    let normalized = style.replacingOccurrences(of: " ", with: "")
-    return normalized.contains("display:none") || normalized.contains("visibility:hidden")
+    return false
   }
 }

@@ -18,7 +18,7 @@ enum DFarqShareAuthorTailRule: ArticleCleanerSiteRule {
   static let id = "dfarq-share-author-tail"
   static let hosts: [String]? = ["dfarq.homeip.net"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for shareBlock in try articleContent.select("div[data-services][data-backendurl*='share_counts']").reversed() {
       let text = try normalizedText(DOMHelpers.getInnerText(shareBlock))
       guard text.contains("if you found this post informative or helpful, please share it!") else {

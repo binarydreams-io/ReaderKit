@@ -36,34 +36,21 @@ enum FabienSanglardLeadingChromeRule: ArticleCleanerSiteRule {
   static let id = "fabiensanglard-leading-chrome"
   static let hosts: [String]? = ["fabiensanglard.net"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     // Site fingerprint: leading <center> with "FABIEN SANGLARD" banner link.
-    guard let center = try articleContent.select("> center").first() else { return }
+    let first = articleContent.getChildNodes().first { node in
+      node.nodeName().lowercased() != "br" && !(node is Comment) && !DOMTraversal.isWhitespace(node)
+    }
+    guard let center = first as? Element, center.tagName().lowercased() == "center" else { return }
     let bannerLink = try center.select("a[href='/']").first()
     let bannerText = (try? bannerLink?.text()) ?? ""
     guard bannerText.range(of: "FABIEN SANGLARD", options: .caseInsensitive) != nil else {
       return
     }
 
-    // Remove leading <br> nodes
-    while let firstChild = articleContent.children().first() {
-      if firstChild.nodeName().lowercased() == "br" {
-        try firstChild.remove()
-      } else {
-        break
-      }
-    }
-
-    // Remove the <center> banner
     try center.remove()
-
-    // Remove any trailing <br> nodes after the center
-    while let firstChild = articleContent.children().first() {
-      if firstChild.nodeName().lowercased() == "br" {
-        try firstChild.remove()
-      } else {
-        break
-      }
+    while let first = articleContent.children().first, first.tagName().lowercased() == "br" {
+      try first.remove()
     }
 
     // Find the first <hr> — it separates the heading chrome from content.

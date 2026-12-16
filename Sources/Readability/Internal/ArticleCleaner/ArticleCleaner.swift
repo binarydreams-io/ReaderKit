@@ -9,33 +9,27 @@ import SwiftSoup
 /// Implements Mozilla Readability.js _prepArticle and related methods
 final class ArticleCleaner {
   let options: ReadabilityOptions
+  let videoPattern: NSRegularExpression?
   private let allowConditionalCleaning: Bool
   let allowWeightClasses: Bool
   private let debugSnapshot: ((String, Element) -> Void)?
-  let sourceURL: URL?
+  let rules: SiteRuleRegistry
   var dataTableNodeIDs: Set<ObjectIdentifier> = []
 
   init(
     options: ReadabilityOptions,
     allowConditionalCleaning: Bool = true,
     allowWeightClasses: Bool = true,
-    sourceURL: URL? = nil,
+    rules: SiteRuleRegistry = SiteRuleRegistry(),
     debugSnapshot: ((String, Element) -> Void)? = nil
   ) {
     self.options = options
+    self.videoPattern = options.allowedVideoURLPattern.isEmpty ? nil :
+      try? NSRegularExpression(pattern: options.allowedVideoURLPattern, options: .caseInsensitive)
     self.allowConditionalCleaning = allowConditionalCleaning
     self.allowWeightClasses = allowWeightClasses
-    self.sourceURL = sourceURL
+    self.rules = rules
     self.debugSnapshot = debugSnapshot
-  }
-
-  var siteRuleContext: ArticleCleanerSiteRuleContext {
-    ArticleCleanerSiteRuleContext(
-      getLinkDensity: getLinkDensity,
-      setNodeTag: { [self] element, tag in
-        try setNodeTag(element, newTag: tag)
-      }
-    )
   }
 
   // MARK: - Main Article Preparation
@@ -74,19 +68,17 @@ final class ArticleCleaner {
     debugSnapshot?("prep.cleanConditionally.formFieldset", articleContent)
 
     // Match Mozilla prep for form controls.
-    try removeShortShareElements(articleContent)
-    debugSnapshot?("prep.removeShortShareElements", articleContent)
     try cleanElementsByTag(articleContent, tags: ["input", "textarea", "select", "button"])
     debugSnapshot?("prep.cleanFormControls", articleContent)
     try removeLinkHeavyChromeDivs(articleContent)
     debugSnapshot?("prep.removeLinkHeavyChromeDivs", articleContent)
-    try SiteRuleRegistry.applyArticleCleanerRules(phase: .preConversion, to: articleContent, context: siteRuleContext, sourceURL: sourceURL)
+    try rules.applyArticleCleanerRules(phase: .preConversion, to: articleContent)
     debugSnapshot?("prep.preConversionSiteRules", articleContent)
     try removeSingleItemPromoLists(articleContent)
     debugSnapshot?("prep.removeSingleItemPromoLists", articleContent)
     try removeEmptyContainerDivs(articleContent)
     debugSnapshot?("prep.removeEmptyContainerDivs", articleContent)
-    try removeShortRoleNoteCallouts(articleContent)
+    try rules.applyArticleCleanerRules(phase: .beforeConditionalCleanup, to: articleContent)
     debugSnapshot?("prep.removeShortRoleNoteCallouts", articleContent)
     if allowConditionalCleaning {
       try cleanConditionally(articleContent, tag: "table")
@@ -102,44 +94,12 @@ final class ArticleCleaner {
     debugSnapshot?("prep.collapseSingleDivWrappers", articleContent)
   }
 
-  // MARK: - DIV to P Conversion
-
-  func getLinkDensity(_ element: Element) throws -> Double {
-    try DOMHelpers.getLinkDensity(element)
-  }
-
-  /// Check if node is phrasing content (inline content)
-  func isPhrasingContent(_ node: Node) -> Bool {
-    DOMTraversal.isPhrasingContent(node)
-  }
-
-  // MARK: - Tag Name Change
-
-  /// Change the tag name of an element
-  /// Creates a new element with the given tag and moves all content
-  /// Preserves the original order of child nodes (elements and text)
-  func setNodeTag(_ element: Element, newTag: String) throws -> Element {
-    try DOMHelpers.setNodeTag(element, newTag: newTag)
-  }
-
-  // MARK: - Style Cleaning
-
   func hasAncestorTag(
     _ element: Element,
     tag: String,
     predicate: ((Element) -> Bool)? = nil
   ) -> Bool {
-    var current = element.parent()
-    let target = tag.lowercased()
-    while let node = current {
-      if node.tagName().lowercased() == target,
-         predicate?(node) ?? true
-      {
-        return true
-      }
-      current = node.parent()
-    }
-    return false
+    DOMTraversal.hasAncestorTag(element, tagName: tag, maxDepth: 0, filter: predicate)
   }
 
   /// Post-process article content (equivalent to Mozilla's _prepArticle)
@@ -150,9 +110,6 @@ final class ArticleCleaner {
 
     // Remove empty paragraphs
     try removeEmptyParagraphs(articleContent)
-    try SiteRuleRegistry.applyArticleCleanerRules(phase: .postParagraph, to: articleContent, context: siteRuleContext, sourceURL: sourceURL)
-    try mergeFragmentedParagraphDivs(articleContent)
-
     // Remove ad placeholders that survived extraction.
     try removeAdvertisementPlaceholders(articleContent)
 
@@ -160,9 +117,52 @@ final class ArticleCleaner {
     try replaceH1WithH2(articleContent)
 
     // Keep parity with Mozilla on known NYTimes wrapper tag normalization.
-    try SiteRuleRegistry.applyArticleCleanerRules(phase: .postProcess, to: articleContent, context: siteRuleContext, sourceURL: sourceURL)
+    try rules.applyArticleCleanerRules(phase: .postProcess, to: articleContent)
 
     // Flatten single-cell tables
     try handleSingleCellTables(articleContent)
+  }
+
+  func removeTitleMatchedHeaders(from element: Element, title: String) throws {
+    func normalize(_ input: String) -> String {
+      input
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        .lowercased()
+    }
+
+    let normalizedTitle = normalize(title)
+
+    guard !normalizedTitle.isEmpty else { return }
+
+    let headers = try element.select("h1, h2")
+    for header in headers {
+      let text = (try? header.text()) ?? ""
+      let normalizedHeader = normalize(text)
+
+      if normalizedHeader == normalizedTitle {
+        try header.remove()
+        continue
+      }
+
+      // Some pages split the visual title into stacked headings like:
+      // "Topic:" + "Actual headline". Mozilla drops the prefix heading
+      // when the concatenation still matches the extracted title.
+      let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmedText.hasSuffix(":"),
+            let next = try? header.nextElementSibling(),
+            ["H1", "H2", "H3", "H4", "H5", "H6"].contains(next.tagName().uppercased())
+      else {
+        continue
+      }
+
+      let nextText = (try? next.text()) ?? ""
+      let combined = normalize("\(trimmedText) \(nextText)")
+      if !combined.isEmpty,
+         combined == normalizedTitle || normalizedTitle.hasSuffix(combined)
+      {
+        try header.remove()
+      }
+    }
   }
 }

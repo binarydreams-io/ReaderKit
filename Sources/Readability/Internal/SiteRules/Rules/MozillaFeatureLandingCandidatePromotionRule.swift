@@ -53,7 +53,7 @@ enum MozillaFeatureLandingCandidatePromotionRule: CandidatePromotionSiteRule {
   }
 
   private static func nearestMainAncestor(of element: Element) -> Element? {
-    element.ancestors().first { $0.tagName().uppercased() == "MAIN" }
+    DOMTraversal.getNodeAncestors(element).first { $0.tagName().uppercased() == "MAIN" }
   }
 
   private static func hasQualifyingHeading(in main: Element) -> Bool {

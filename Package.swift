@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 // Copyright 2026 Binary Dreams, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -22,13 +22,15 @@ let package = Package(
     .library(name: "ReaderKit", targets: ["ReaderKit"])
   ],
   dependencies: [
-    .package(url: "https://github.com/scinfu/SwiftSoup", .upToNextMajor(from: "2.11.2")),
-    .package(url: "https://github.com/kean/Nuke", .upToNextMajor(from: "13.0.4"))
+    .package(url: "https://github.com/scinfu/SwiftSoup", .upToNextMajor(from: "2.15.0")),
+    .package(url: "https://github.com/kean/Nuke", .upToNextMajor(from: "14.0.0"))
   ],
   targets: [
+    .target(name: "ReaderKitMedia", swiftSettings: upcoming),
     .target(
       name: "Readability",
       dependencies: [
+        "ReaderKitMedia",
         .product(name: "SwiftSoup", package: "SwiftSoup")
       ],
       path: "Sources/Readability",
@@ -37,10 +39,12 @@ let package = Package(
     .target(
       name: "RichText",
       dependencies: [
+        "ReaderKitMedia",
         .product(name: "SwiftSoup", package: "SwiftSoup"),
         .product(name: "NukeUI", package: "Nuke")
       ],
       path: "Sources/RichText",
+      resources: [.process("Resources")],
       swiftSettings: upcoming
     ),
     .target(

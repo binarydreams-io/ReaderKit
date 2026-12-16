@@ -1,9 +1,9 @@
 {
-  "title": "Telegram Widget",
-  "byline": "Funky Theresa",
+  "title": "Example feed",
+  "byline": "Sample channel",
   "dir": null,
-  "lang": null,
-  "excerpt": "Forwarded from Chicken Game",
+  "lang": "en",
+  "excerpt": "From Original author",
   "siteName": null,
   "publishedTime": null,
   "readerable": true

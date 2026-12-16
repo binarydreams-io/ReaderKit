@@ -2,50 +2,56 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import ReaderKitMedia
 import SwiftSoup
 
 extension RichText {
   func embedBlock(from element: Element) throws -> ArticleBlock? {
-    var src = ((try? element.absUrl("src")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if src.isEmpty, element.tagName().lowercased() == "video" {
-      src = ((try? element.select("source").first()?.absUrl("src")) ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    guard !src.isEmpty, let url = URL(string: src) else { return nil }
+    let tag = element.tagName().lowercased()
+    guard let source = try videoSource(in: element, tag: tag) else { return nil }
 
-    let title = (try? element.attr("title")).flatMap { $0.isEmpty ? nil : $0 }
-
-    if element.tagName().lowercased() == "video" || isVideoURL(src) {
-      let poster = youTubePosterURL(from: url)
-        ?? ((try? element.absUrl("poster")).flatMap { $0.isEmpty ? nil : URL(string: $0) })
-      return .embed(ArticleEmbed(url: url, kind: .video(posterURL: poster), title: title))
+    let title = try element.attr("title").trimmingCharacters(in: .whitespacesAndNewlines)
+    let provider = VideoProvider(url: source)
+    let kind: ArticleEmbed.Kind
+    if tag == "video" || provider != nil {
+      let poster = try youTubePosterURL(from: source, provider: provider) ?? url(for: "poster", in: element)
+      kind = .video(posterURL: poster)
+    } else {
+      kind = .link
     }
-    return .embed(ArticleEmbed(url: url, kind: .link, title: title))
+    return .embed(ArticleEmbed(url: source, kind: kind, title: title.isEmpty ? nil : title))
   }
 
-  func isVideoURL(_ src: String) -> Bool {
-    src.range(of: Self.defaultVideoRegex, options: .regularExpression) != nil
-  }
-
-  /// Mirrors `Readability`'s `Configuration.defaultVideoRegex`. Duplicated rather
-  /// than imported so `RichText` stays independent of the `Readability` target.
-  fileprivate static let defaultVideoRegex = "\\/\\/(www\\.)?((dailymotion|youtube|youtube-nocookie|player\\.vimeo|v\\.qq|bilibili|live.bilibili)\\.com|youtu\\.be|(archive|upload\\.wikimedia)\\.org|player\\.twitch\\.tv)"
-
-  func youTubePosterURL(from url: URL) -> URL? {
-    guard let host = url.host?.lowercased() else { return nil }
-    var videoID: String?
-    if host.contains("youtu.be") {
-      videoID = url.pathComponents.dropFirst().first
-    } else if host.contains("youtube") {
-      if url.path.contains("/embed/") {
-        videoID = url.pathComponents.last
-      } else if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-        .queryItems?.first(where: { $0.name == "v" })?.value
-      {
-        videoID = query
+  private func videoSource(in element: Element, tag: String) throws -> URL? {
+    if let primary = try url(for: VideoSource.attribute(for: tag), in: element) {
+      return primary
+    }
+    guard tag == "video" || tag == "object" else { return nil }
+    let selector = tag == "video" ? "source[src]" : VideoSource.objectFallbacks
+    for child in try element.select(selector) {
+      if let source = try url(for: VideoSource.attribute(for: child.tagName()), in: child) {
+        return source
       }
     }
-    guard let id = videoID, !id.isEmpty else { return nil }
+    return nil
+  }
+
+  private func youTubePosterURL(from url: URL, provider: VideoProvider?) -> URL? {
+    let videoID: String?
+    switch provider {
+    case .shortYouTube:
+      videoID = url.pathComponents.dropFirst().first
+    case .youTube:
+      if url.path.hasPrefix("/embed/") {
+        videoID = url.pathComponents.dropFirst(2).first
+      } else {
+        videoID = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+          .queryItems?.first(where: { $0.name == "v" })?.value
+      }
+    default:
+      return nil
+    }
+    guard let id = videoID, id.wholeMatch(of: /[a-zA-Z0-9_-]+/) != nil else { return nil }
     return URL(string: "https://img.youtube.com/vi/\(id)/hqdefault.jpg")
   }
 }

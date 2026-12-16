@@ -17,13 +17,9 @@ enum WebMDAuthorBylineRetentionRule: BylineContainerRetentionSiteRule {
   static let id = "webmd-author-byline-retention"
   static let hosts: [String]? = ["webmd.com"]
 
-  static func shouldKeepBylineContainer(_ node: Element, sourceURL _: URL?, document _: Document) throws -> Bool {
+  static func shouldKeepBylineContainer(_ node: Element) throws -> Bool {
     let className = ((try? node.className()) ?? "").lowercased()
-    guard className.contains("author_fmt") else {
-      return false
-    }
-
-    guard (try? node.select("a[rel=author]").isEmpty()) == false else {
+    guard className.contains("author_fmt"), (try? node.select("a[rel=author]").isEmpty()) == false else {
       return false
     }
 

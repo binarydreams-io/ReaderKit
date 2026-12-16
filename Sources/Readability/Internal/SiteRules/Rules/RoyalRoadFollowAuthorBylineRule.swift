@@ -5,38 +5,22 @@
 import Foundation
 import SwiftSoup
 
-/// Normalizes Royal Road byline to the fixture-expected CTA label.
-///
-/// SiteRule Metadata:
-/// - Scope: Royal Road chapter pages
-/// - Phase: byline normalization
-/// - Trigger: host contains `royalroad.com` and a follow-author button with `data-title="Follow Author"`
-/// - Evidence: `realworld/royal-road`
-/// - Risk if misplaced: raw author name may be returned instead of expected CTA label
+/// “Follow Author” is a button label on Royal Road chapter pages.
 enum RoyalRoadFollowAuthorBylineRule: BylineSiteRule {
   static let id = "royalroad-follow-author-byline"
   static let hosts: [String]? = ["royalroad.com"]
 
-  static func apply(byline: String?, sourceURL: URL?, document: Document) throws -> String? {
-    let host = sourceURL?.host?.lowercased() ?? ""
-    guard host.contains("royalroad.com") else {
-      return byline?.trimmingCharacters(in: .whitespacesAndNewlines)
+  static func apply(byline: String?, sourceURL _: URL?, document: Document) throws -> String? {
+    if let value = authorName(byline) {
+      return value
     }
+    guard let link = try document.select("a[rel=author]").first() else { return nil }
+    return try authorName(link.text())
+  }
 
-    let path = sourceURL?.path.lowercased() ?? ""
-    if path.contains("/chapter/") {
-      return "Follow Author"
-    }
-
-    if let followButton = (try? document.select("button[data-title]").first()) ?? nil {
-      let dataTitle = ((try? followButton.attr("data-title")) ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-      if dataTitle == "follow author" {
-        return "Follow Author"
-      }
-    }
-
-    return byline?.trimmingCharacters(in: .whitespacesAndNewlines)
+  private static func authorName(_ text: String?) -> String? {
+    guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !text.isEmpty, text.lowercased() != "follow author" else { return nil }
+    return text
   }
 }

@@ -1,6 +1,8 @@
-# Mozilla Fixture Provenance
+# Test Page Provenance
 
-This directory contains 52 selected fixture directories with 156 test files.
+## Mozilla compatibility cases
+
+This directory contains 52 selected Mozilla fixture directories with 156 test files.
 The fixtures entered ReaderKit through Neo Lee's `swift-readability` project.
 Their upstream origin is the Mozilla Readability test suite.
 
@@ -27,3 +29,11 @@ did not capture these pages from live websites. It copied them from the
 upstream fixture suite for compatibility testing. Copyright statements,
 license statements, trademarks, and other notices in those pages remain with
 their respective owners. The ReaderKit licenses do not replace those terms.
+
+## ReaderKit widget cases
+
+`telegram-post-photo` and `telegram-post-text` are synthetic examples written
+for ReaderKit. The sample identifiers and links are fictional. The fixtures
+exercise the widget DOM, a forwarded author, a CSS background image, a caption
+and an inline link without storing captured posts. Tests never fetch these URLs.
+These two directories are separate from the Mozilla inventory above.

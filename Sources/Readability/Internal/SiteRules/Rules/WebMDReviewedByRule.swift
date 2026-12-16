@@ -17,27 +17,16 @@ enum WebMDReviewedByRule: ArticleCleanerSiteRule {
   static let id = "webmd-reviewed-by"
   static let hosts: [String]? = ["webmd.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     try articleContent.select("div.author_fmt, [class*=author_fmt]").remove()
     try articleContent.select("div.reviewedBy_fmt, [class*=reviewedBy_fmt]").remove()
     try articleContent.select("div.slideshow_links_rdr, div.contextual_links_fmt").remove()
 
-    for container in try articleContent.select("div").reversed() {
-      guard container.parent() != nil else { continue }
-      if (try? container.select("img, picture, figure, video, iframe, table, blockquote").isEmpty()) == false {
-        continue
-      }
-
-      let text = (try? DOMHelpers.getInnerText(container))?
-        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      guard text.lowercased().hasPrefix("reviewed by ") else { continue }
-
-      let links = (try? container.select("a[href*='webmd.com']").count) ?? 0
-      guard links > 0 else { continue }
-
-      // Keep this narrow to reviewer credit modules only.
-      if text.count <= 240 {
+    for container in try DOMHelpers.selectExcludingRoot("div", in: articleContent).reversed() {
+      guard !DOMTraversal.hasChildBlockElement(container), !DOMHelpers.containsArticleMedia(container),
+            let link = try container.select("a[href*='webmd.com']").first() else { continue }
+      let text = try container.text().lowercased()
+      if try text == "reviewed by " + link.text().lowercased() {
         try container.remove()
       }
     }

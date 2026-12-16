@@ -19,9 +19,7 @@ enum AntirezExcerptRule: ExcerptSiteRule {
 
   static func apply(
     currentExcerpt: String?,
-    articleContent: Element,
-    sourceURL: URL?,
-    document: Document
+    articleContent: Element
   ) throws -> String? {
     if let currentExcerpt,
        !currentExcerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -29,13 +27,9 @@ enum AntirezExcerptRule: ExcerptSiteRule {
       return currentExcerpt
     }
 
-    guard AntirezRuleHelpers.isAntirezDocument(document, sourceURL: sourceURL) else {
-      return currentExcerpt
-    }
-
     let preformattedBlocks = try articleContent.select("pre")
     for pre in preformattedBlocks {
-      let rawText = collectRawText(from: pre).trimmingCharacters(in: .whitespacesAndNewlines)
+      let rawText = DOMHelpers.rawText(in: pre).trimmingCharacters(in: .whitespacesAndNewlines)
       guard !rawText.isEmpty else { continue }
 
       let segments = rawText
@@ -55,25 +49,5 @@ enum AntirezExcerptRule: ExcerptSiteRule {
     }
 
     return currentExcerpt
-  }
-
-  static func collectRawText(from element: Element) -> String {
-    func collect(from node: Node, into output: inout String) {
-      if let textNode = node as? TextNode {
-        output.append(textNode.getWholeText())
-        return
-      }
-      if let childElement = node as? Element {
-        for child in childElement.getChildNodes() {
-          collect(from: child, into: &output)
-        }
-      }
-    }
-
-    var raw = ""
-    for node in element.getChildNodes() {
-      collect(from: node, into: &raw)
-    }
-    return raw
   }
 }

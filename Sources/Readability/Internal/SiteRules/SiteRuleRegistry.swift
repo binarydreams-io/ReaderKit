@@ -5,24 +5,26 @@
 import Foundation
 import SwiftSoup
 
-enum SiteRuleRegistry {
+/// One immutable rule selection for the entire document, including detached
+/// subtrees and all retries. Within each phase, declaration order is significant.
+final class SiteRuleRegistry {
   /// One position in an article-cleaner phase list: either a bespoke rule
   /// type or a data-driven `DeclarativeSiteRule`. Both kinds are interleaved
   /// in the same ordered table because phase order is significant.
-  enum ArticleCleanerRuleEntry {
+  private enum ArticleCleanerRuleEntry {
     case bespoke(ArticleCleanerSiteRule.Type)
     case declarative(DeclarativeSiteRule)
 
-    func appliesTo(host: String?) -> Bool {
+    func appliesTo(host: String?, matches: (SiteRule.Type) -> Bool) -> Bool {
       switch self {
-      case let .bespoke(type): type.appliesTo(host: host)
+      case let .bespoke(type): matches(type)
       case let .declarative(rule): rule.appliesTo(host: host)
       }
     }
 
-    func apply(to articleContent: Element, context: ArticleCleanerSiteRuleContext) throws {
+    func apply(to articleContent: Element) throws {
       switch self {
-      case let .bespoke(type): try type.apply(to: articleContent, context: context)
+      case let .bespoke(type): try type.clean(articleContent)
       case let .declarative(rule): try rule.apply(to: articleContent)
       }
     }
@@ -36,70 +38,252 @@ enum SiteRuleRegistry {
   struct SiblingExtractionResult {
     let ruleID: String
     let element: Element
-    let preserveAsIs: Bool
   }
 
-  /// Resolves the best-effort source host used for rule host-gating: prefers
-  /// the caller-supplied `sourceURL`, then falls back — in order — to
-  /// SwiftSoup's own `document.location()` (the base URI a document was
-  /// parsed with), `<link rel=canonical>`, and `<meta property=og:url>`.
-  ///
-  /// Callers commonly parse HTML without a real fetch URL (e.g. from a cache),
-  /// and several rules already replicated exactly these fallbacks internally
-  /// as their own ad hoc host check (`document.location()` in particular is
-  /// already how `XeiasoArticleRule`/`BreitbartArticleCandidatePromotionRule`
-  /// self-gate). Doing it once here lets host-gating see the same host those
-  /// rules would have found anyway.
-  static func resolveHost(sourceURL: URL?, document: Document?) -> String? {
-    if let host = sourceURL?.host, !host.isEmpty {
-      return host
+  /// The URL supplied by the caller is authoritative. The HTML base is
+  /// reserved for links. Only absolute web metadata can identify a cached page.
+  private static func sourceURL(for document: Document) -> URL? {
+    if let url = URL(string: document.location()), url.host?.isEmpty == false {
+      return url
     }
-    guard let document else { return nil }
-    if let host = URL(string: document.location())?.host, !host.isEmpty {
-      return host
-    }
-    if let canonical = try? document.select("link[rel=canonical]").first()?.attr("href"),
-       let host = URL(string: canonical)?.host, !host.isEmpty
-    {
-      return host
-    }
-    if let ogURL = try? document.select("meta[property=og:url]").first()?.attr("content"),
-       let host = URL(string: ogURL)?.host, !host.isEmpty
-    {
-      return host
+    for tag in ["link", "meta"] {
+      let (key, expected, target) = tag == "link" ? ("rel", "canonical", "href") : ("property", "og:url", "content")
+      guard let elements = try? document.getElementsByTag(tag) else { continue }
+      for element in elements {
+        guard let marker = try? element.attr(key).trimmingCharacters(in: .whitespacesAndNewlines),
+              marker.lowercased() == expected,
+              let value = try? element.attr(target), let url = webURL(value) else { continue }
+        return url
+      }
     }
     return nil
   }
 
-  static func applyArticleCleanerRules(
-    _ rules: [ArticleCleanerRuleEntry],
-    to articleContent: Element,
-    context: ArticleCleanerSiteRuleContext,
-    host: String?
-  ) throws {
-    for rule in rules where rule.appliesTo(host: host) {
-      try rule.apply(to: articleContent, context: context)
+  private static func webURL(_ raw: String) -> URL? {
+    guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+          let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
+    return url
+  }
+
+  private let sourceURL: URL?
+  private let inspectionContext: InspectionContext?
+  private let cleanup: [ArticleCleanerSiteRulePhase: [ArticleCleanerRuleEntry]]
+  private let documentRules: [PreExtractionDocumentRule.Type]
+  private let serializationRules: [SerializationSiteRule.Type]
+  private let bylineRules: [BylineSiteRule.Type]
+  private let metadataBylineRules: [MetadataBylineSiteRule.Type]
+  private let excerptRules: [ExcerptSiteRule.Type]
+  private let textlessRules: [TextlessArticleContentSiteRule.Type]
+  private let recoveryRules: [ShortContentFallbackSiteRule.Type]
+  private let promotionRules: [CandidatePromotionSiteRule.Type]
+  private let protectionRules: [CandidateProtectionSiteRule.Type]
+  private let bylineRetentionRules: [BylineContainerRetentionSiteRule.Type]
+  private let retentionRules: [UnlikelyCandidateRetentionSiteRule.Type]
+  private let headlineRules: [HeadlineTimestampRetentionSiteRule.Type]
+  private let rescueRules: [NoContentContainerRescueSiteRule.Type]
+  private let siblingRules: [SiblingInclusionSiteRule.Type]
+  private let extractionRules: [SiblingExtractSiteRule.Type]
+  private let semanticPromotions: [CandidatePromotionSiteRule.Type]
+
+  init(document: Document? = nil, sourceURL: URL? = nil, inspectionContext: InspectionContext? = nil) {
+    let source = sourceURL ?? document.flatMap(Self.sourceURL)
+    self.sourceURL = source
+    self.inspectionContext = inspectionContext
+    let host = source?.host
+
+    func matches(_ rule: SiteRule.Type) -> Bool {
+      guard SiteRuleHostMatching.matches(rule.hosts, host) else { return false }
+      return document.map(rule.matchesLayout) ?? true
+    }
+
+    self.cleanup = Catalog.cleanup.mapValues { entries in
+      entries.filter { $0.appliesTo(host: host, matches: matches) }
+    }
+    self.documentRules = Catalog.documentRules.filter(matches)
+    self.serializationRules = Catalog.serializationRules.filter(matches)
+    self.bylineRules = Catalog.bylineRules.filter(matches)
+    self.metadataBylineRules = Catalog.metadataBylineRules.filter(matches)
+    self.excerptRules = Catalog.excerptRules.filter(matches)
+    self.textlessRules = Catalog.textlessRules.filter(matches)
+    self.recoveryRules = Catalog.recoveryRules.filter(matches)
+    self.promotionRules = Catalog.promotionRules.filter(matches)
+    self.protectionRules = Catalog.protectionRules.filter(matches)
+    self.bylineRetentionRules = Catalog.bylineRetentionRules.filter(matches)
+    self.retentionRules = Catalog.retentionRules.filter(matches)
+    self.headlineRules = Catalog.headlineRules.filter(matches)
+    self.rescueRules = Catalog.rescueRules.filter(matches)
+    self.siblingRules = Catalog.siblingRules.filter(matches)
+    self.extractionRules = Catalog.extractionRules.filter(matches)
+    self.semanticPromotions = Catalog.semanticPromotions.filter(matches)
+  }
+
+  func applyPreExtractionDocumentRules(to document: Document) throws {
+    for rule in documentRules {
+      if try rule.apply(to: document, sourceURL: sourceURL) {
+        inspectionContext?.recordSiteRuleDecision(
+          phase: "pre-extraction", ruleID: rule.id, target: document.body() ?? document,
+          action: "apply", reason: "document-changed"
+        )
+      }
     }
   }
 
-  static func applyPreExtractionDocumentRules(
-    to document: Document,
-    sourceURL: URL?
-  ) throws {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [PreExtractionDocumentRule.Type] = [
+  func applySerializationRules(to articleContent: Element) throws {
+    for rule in serializationRules {
+      try rule.apply(to: articleContent)
+    }
+  }
+
+  func applyBylineRules(_ byline: String?, document: Document) throws -> String? {
+    try bylineRules.reduce(byline) { value, rule in
+      try rule.apply(byline: value, sourceURL: sourceURL, document: document)
+    }
+  }
+
+  func applyMetadataBylineRules(_ byline: String?, document: Document) throws -> String? {
+    try metadataBylineRules.reduce(byline) { value, rule in
+      try rule.apply(currentByline: value, document: document)
+    }
+  }
+
+  func applyExcerptRules(_ excerpt: String?, articleContent: Element) throws -> String? {
+    try excerptRules.reduce(excerpt) { value, rule in
+      try rule.apply(currentExcerpt: value, articleContent: articleContent)
+    }
+  }
+
+  func shouldKeepTextlessArticleContent(_ content: Element) throws -> Bool {
+    try textlessRules.contains { try $0.shouldKeepTextlessArticleContent(content) }
+  }
+
+  func shortContentFallbackArticle(in document: Document) throws -> Element? {
+    for rule in recoveryRules {
+      if let fallback = try rule.fallbackArticleContent(in: document, sourceURL: sourceURL) {
+        inspectionContext?.recordSiteRuleDecision(
+          phase: "short-content-fallback", ruleID: rule.id, target: fallback,
+          action: "recover", reason: "site-specific-short-article"
+        )
+        return fallback
+      }
+    }
+    return nil
+  }
+
+  func promotedCandidate(from candidate: Element) -> Element? {
+    for rule in promotionRules {
+      if let promoted = rule.promotedCandidate(from: candidate) {
+        inspectionContext?.recordSiteRuleDecision(
+          phase: "candidate-promotion", ruleID: rule.id, target: candidate,
+          action: "promote", result: promoted, reason: "site-structure"
+        )
+        return promoted
+      }
+    }
+    return nil
+  }
+
+  /// Applied after schema promotion, with a density veto for link-heavy landing pages.
+  func semanticAncestor(of candidate: Element) throws -> Element? {
+    for rule in semanticPromotions {
+      guard let main = rule.promotedCandidate(from: candidate) else { continue }
+      let allowed = try DOMHelpers.getLinkDensity(main) <= 0.7
+      inspectionContext?.recordSiteRuleDecision(
+        phase: "semantic-promotion", ruleID: rule.id, target: candidate,
+        action: allowed ? "promote" : "keep", result: allowed ? main : candidate,
+        reason: allowed ? "semantic-ancestor" : "link-density"
+      )
+      if allowed {
+        return main
+      }
+    }
+    return nil
+  }
+
+  func shouldKeepCandidate(_ candidate: Element) -> Bool {
+    protectionRules.contains { $0.shouldKeepCandidate(candidate) }
+  }
+
+  func shouldKeepBylineContainer(_ node: Element) throws -> Bool {
+    for rule in bylineRetentionRules {
+      if try rule.shouldKeepBylineContainer(node) {
+        inspectionContext?.recordSiteRuleDecision(
+          phase: "byline", ruleID: rule.id, target: node, action: "keep", reason: "author-container"
+        )
+        return true
+      }
+    }
+    return false
+  }
+
+  func shouldKeepUnlikelyCandidate(_ element: Element) -> Bool {
+    retentionRules.contains { $0.shouldKeepUnlikelyCandidate(element) }
+  }
+
+  func shouldPreserveHeadlineTimestampBlock(_ header: Element) -> Bool {
+    headlineRules.contains { $0.shouldPreserveHeadlineTimestampBlock(header) }
+  }
+
+  func rescueFromNoContentContainer(_ container: Element) throws {
+    for rule in rescueRules {
+      try rule.rescue(from: container)
+    }
+  }
+
+  func applyArticleCleanerRules(phase: ArticleCleanerSiteRulePhase, to content: Element) throws {
+    for rule in cleanup[phase, default: []] {
+      try rule.apply(to: content)
+    }
+  }
+
+  /// Returns the explicit sibling inclusion decision, if any site rule produced one.
+  func siblingInclusionDecision(
+    _ sibling: Element,
+    topCandidate: Element
+  ) throws -> SiblingInclusionDecision? {
+    for rule in siblingRules {
+      if let decision = try rule.shouldIncludeSibling(sibling, topCandidate: topCandidate) {
+        inspectionContext?.recordSiteRuleDecision(
+          phase: SiblingMergeSiteRulePhase.siblingInclude.rawValue,
+          ruleID: rule.id,
+          target: sibling,
+          action: decision ? "include" : "exclude",
+          reason: "explicit-decision"
+        )
+        return SiblingInclusionDecision(ruleID: rule.id, include: decision)
+      }
+    }
+    return nil
+  }
+
+  func siblingExtraction(_ sibling: Element, beforeRemoval: Bool = false) throws -> SiblingExtractionResult? {
+    for rule in extractionRules {
+      if let extracted = try rule.extract(from: sibling, beforeRemoval: beforeRemoval) {
+        inspectionContext?.recordSiteRuleDecision(
+          phase: beforeRemoval ? "unlikely-candidate" : SiblingMergeSiteRulePhase.leadingAssociatedContent.rawValue,
+          ruleID: rule.id,
+          target: sibling,
+          action: "extract",
+          result: extracted,
+          reason: "sub-element-extracted"
+        )
+        return SiblingExtractionResult(ruleID: rule.id, element: extracted)
+      }
+    }
+    return nil
+  }
+}
+
+/// Lists are kept in execution order. Each array only accepts the corresponding
+/// phase protocol, so an incorrectly placed rule is a compile-time error.
+extension SiteRuleRegistry {
+  private enum Catalog {
+    static let documentRules: [PreExtractionDocumentRule.Type] = [
       StandardDiscussionModuleRule.self,
       XeiasoArticleRule.self,
       TelegramPostRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      try rule.apply(to: document, sourceURL: sourceURL)
-    }
-  }
-
-  static func applySerializationRules(to articleContent: Element, sourceURL: URL?) throws {
-    let host = resolveHost(sourceURL: sourceURL, document: articleContent.ownerDocument())
-    let rules: [SerializationSiteRule.Type] = [
+    static let serializationRules: [SerializationSiteRule.Type] = [
       AntirezProsePreRule.self,
       OneA23GalleryWrapperRule.self,
       MksiteLeadImageFigureRule.self,
@@ -108,7 +292,6 @@ enum SiteRuleRegistry {
       BuzzFeedLeadImageSuperlistRule.self,
       ArsIntroHeaderWrapperRule.self,
       FirefoxNightlyHeaderPlaceholderRule.self,
-      WikipediaGovernmentPortraitCaptionRule.self,
       WikipediaMathDisplayBlockRule.self,
       EHowFoundHelpfulHeaderRule.self,
       QQVoteContainerRule.self,
@@ -117,20 +300,9 @@ enum SiteRuleRegistry {
       HukumusumeLegacyFileURLRule.self,
       XkcdComicImageSourceRule.self,
       XeiasoArticleRule.self,
-      NYTimesSplitPrintInfoSerializationRule.self
+      NYTimesSplitPrintInfoRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      try rule.apply(to: articleContent)
-    }
-  }
-
-  static func applyBylineRules(
-    _ byline: String?,
-    sourceURL: URL?,
-    document: Document
-  ) throws -> String? {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [BylineSiteRule.Type] = [
+    static let bylineRules: [BylineSiteRule.Type] = [
       WebMDBylineRule.self,
       QuantaBylineDateRule.self,
       HeraldSunUppercaseBylineRule.self,
@@ -140,101 +312,25 @@ enum SiteRuleRegistry {
       WikiaBylineTimeSuffixRule.self,
       XkcdBylineRule.self
     ]
-    var current = byline
-    for rule in rules where rule.appliesTo(host: host) {
-      current = try rule.apply(byline: current, sourceURL: sourceURL, document: document)
-    }
-    return current
-  }
-
-  static func applyMetadataBylineRules(
-    _ byline: String?,
-    sourceURL: URL?,
-    document: Document
-  ) throws -> String? {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [MetadataBylineSiteRule.Type] = [
+    static let metadataBylineRules: [MetadataBylineSiteRule.Type] = [
       AntirezBylineRule.self,
       FirefoxNightlyBylineRule.self,
       TelegramPostRule.self
     ]
-    var current = byline
-    for rule in rules where rule.appliesTo(host: host) {
-      current = try rule.apply(currentByline: current, sourceURL: sourceURL, document: document)
-    }
-    return current
-  }
-
-  static func applyExcerptRules(
-    _ excerpt: String?,
-    articleContent: Element,
-    sourceURL: URL?,
-    document: Document
-  ) throws -> String? {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [ExcerptSiteRule.Type] = [
+    static let excerptRules: [ExcerptSiteRule.Type] = [
       AntirezExcerptRule.self,
       XkcdComicExcerptRule.self
     ]
-    var current = excerpt
-    for rule in rules where rule.appliesTo(host: host) {
-      current = try rule.apply(
-        currentExcerpt: current,
-        articleContent: articleContent,
-        sourceURL: sourceURL,
-        document: document
-      )
-    }
-    return current
-  }
-
-  static func shouldKeepTextlessArticleContent(
-    _ articleContent: Element,
-    sourceURL: URL?,
-    document: Document
-  ) throws -> Bool {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [TextlessArticleContentSiteRule.Type] = [
+    static let textlessRules: [TextlessArticleContentSiteRule.Type] = [
       XkcdTextlessComicContentRule.self,
       TelegramPostRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if try rule.shouldKeepTextlessArticleContent(articleContent, sourceURL: sourceURL, document: document) {
-        return true
-      }
-    }
-    return false
-  }
-
-  static func shortContentFallbackArticle(
-    in document: Document,
-    sourceURL: URL?,
-    inspectionContext: InspectionContext? = nil
-  ) throws -> Element? {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [ShortContentFallbackSiteRule.Type] = [
+    static let recoveryRules: [ShortContentFallbackSiteRule.Type] = [
       OneA23GalleryShortArticleRule.self,
       XeiasoArticleRule.self,
       TelegramPostRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if let fallback = try rule.fallbackArticleContent(in: document, sourceURL: sourceURL) {
-        inspectionContext?.recordSiteRuleDecision(
-          phase: "short-content-fallback",
-          ruleID: rule.id,
-          target: fallback,
-          action: "recover",
-          reason: "site-specific-short-article"
-        )
-        return fallback
-      }
-    }
-    return nil
-  }
-
-  static func promotedCandidate(from candidate: Element, sourceURL: URL?) -> Element? {
-    let host = resolveHost(sourceURL: sourceURL, document: candidate.ownerDocument())
-    let rules: [CandidatePromotionSiteRule.Type] = [
+    static let promotionRules: [CandidatePromotionSiteRule.Type] = [
       XkcdComicCandidateRule.self,
       QuantaLeadCandidatePromotionRule.self,
       BreitbartArticleCandidatePromotionRule.self,
@@ -244,110 +340,39 @@ enum SiteRuleRegistry {
       SimonWillisonBeatCandidatePromotionRule.self,
       DevBlogsArticleCandidateRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if let promoted = rule.promotedCandidate(from: candidate) {
-        return promoted
-      }
-    }
-    return nil
-  }
-
-  static func shouldKeepCandidate(_ current: Element, sourceURL: URL?) -> Bool {
-    let host = resolveHost(sourceURL: sourceURL, document: current.ownerDocument())
-    let rules: [CandidateProtectionSiteRule.Type] = [
+    static let protectionRules: [CandidateProtectionSiteRule.Type] = [
       CityLabArticleContainerCandidateRule.self,
       MacRumorsMainContentCandidateRule.self,
       XeiasoArticleRule.self,
       NYTimesArticleStoryCandidateProtectionRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) && rule.shouldKeepCandidate(current) {
-      return true
-    }
-    return false
-  }
-
-  static func shouldKeepBylineContainer(
-    _ node: Element,
-    sourceURL: URL?,
-    document: Document
-  ) throws -> Bool {
-    let host = resolveHost(sourceURL: sourceURL, document: document)
-    let rules: [BylineContainerRetentionSiteRule.Type] = [
+    static let bylineRetentionRules: [BylineContainerRetentionSiteRule.Type] = [
       EHowAuthorProfileBylineRetentionRule.self,
       WebMDAuthorBylineRetentionRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if try rule.shouldKeepBylineContainer(node, sourceURL: sourceURL, document: document) {
-        return true
-      }
-    }
-    return false
-  }
-
-  static func shouldKeepUnlikelyCandidate(_ element: Element, sourceURL: URL?) -> Bool {
-    let host = resolveHost(sourceURL: sourceURL, document: element.ownerDocument())
-    let rules: [UnlikelyCandidateRetentionSiteRule.Type] = [
+    static let retentionRules: [UnlikelyCandidateRetentionSiteRule.Type] = [
       FirefoxNightlyLayoutRetentionRule.self,
       TheVergeNewsletterModuleRetentionRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if rule.shouldKeepUnlikelyCandidate(element) {
-        return true
-      }
-    }
-    return false
-  }
-
-  static func shouldPreserveHeadlineTimestampBlock(_ header: Element, sourceURL: URL?) -> Bool {
-    let host = resolveHost(sourceURL: sourceURL, document: header.ownerDocument())
-    let rules: [HeadlineTimestampRetentionSiteRule.Type] = [
+    static let headlineRules: [HeadlineTimestampRetentionSiteRule.Type] = [
       CityLabHeadlineTimestampRetentionRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if rule.shouldPreserveHeadlineTimestampBlock(header) {
-        return true
-      }
-    }
-    return false
-  }
-
-  static func rescueFromNoContentContainer(_ container: Element, sourceURL: URL?) throws {
-    let host = resolveHost(sourceURL: sourceURL, document: container.ownerDocument())
-    let rules: [NoContentContainerRescueSiteRule.Type] = [
+    static let rescueRules: [NoContentContainerRescueSiteRule.Type] = [
       NYTimesStoryContinueLinkRescueRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      try rule.rescue(from: container)
-    }
-  }
-
-  static func applyUnwantedElementRules(
-    to articleContent: Element,
-    context: ArticleCleanerSiteRuleContext,
-    sourceURL: URL?
-  ) throws {
-    try applyArticleCleanerRules(phase: .unwantedElements, to: articleContent, context: context, sourceURL: sourceURL)
-  }
-
-  static func applyArticleCleanerRules(
-    phase: ArticleCleanerSiteRulePhase,
-    to articleContent: Element,
-    context: ArticleCleanerSiteRuleContext,
-    sourceURL: URL?
-  ) throws {
-    let host = resolveHost(sourceURL: sourceURL, document: articleContent.ownerDocument())
-    try applyArticleCleanerRules(
-      articleCleanerRules(for: phase),
-      to: articleContent,
-      context: context,
-      host: host
-    )
-  }
-
-  private static func articleCleanerRules(for phase: ArticleCleanerSiteRulePhase) -> [ArticleCleanerRuleEntry] {
-    switch phase {
-    case .unwantedElements:
-      [
+    static let siblingRules: [SiblingInclusionSiteRule.Type] = [
+      XkcdFooterSiblingRule.self,
+      WordPressFeaturedImageRule.self,
+      SeanGoedeckePostFooterRule.self,
+      GhostArticleChromeRule.self,
+      DevBlogsPostFooterRule.self
+    ]
+    static let extractionRules: [SiblingExtractSiteRule.Type] = [
+      WordPressFeaturedImageExtractRule.self
+    ]
+    static let semanticPromotions: [CandidatePromotionSiteRule.Type] = [MozillaFeatureLandingCandidatePromotionRule.self]
+    static let cleanup: [ArticleCleanerSiteRulePhase: [ArticleCleanerRuleEntry]] = [
+      .unwantedElements: [
         .declarative(DeclarativeSiteRules.antirezDisqusFooter),
         .bespoke(AntirezLeadingInfoRule.self),
         .bespoke(WashingtonPostGalleryEmbedRule.self),
@@ -382,22 +407,16 @@ enum SiteRuleRegistry {
         .bespoke(FolhaGalleryWidgetRule.self),
         .declarative(DeclarativeSiteRules.pixnetArticleKeyword),
         .bespoke(WebMDReviewedByRule.self)
-      ]
-    case .preConversion:
-      [
+      ],
+      .preConversion: [
         .bespoke(NYTimesRelatedLinkCardsRule.self),
         .bespoke(SubstackInlineButtonCTARule.self)
-      ]
-    case .shareCleanup:
-      [
+      ],
+      .beforeConditionalCleanup: [.bespoke(WikipediaShortRoleNoteCalloutRule.self)],
+      .shareCleanup: [
         .bespoke(GuardianShareElementsRule.self)
-      ]
-    case .postParagraph:
-      [
-        .bespoke(NYTimesSplitPrintInfoRule.self)
-      ]
-    case .postProcess:
-      [
+      ],
+      .postProcess: [
         .bespoke(NYTimesCollectionHighlightsRule.self),
         .bespoke(NYTimesSpanishCardSummaryRule.self),
         .declarative(DeclarativeSiteRules.nytimesPhotoViewerWrapper),
@@ -405,7 +424,6 @@ enum SiteRuleRegistry {
         .bespoke(EngadgetBreakoutTypeRule.self),
         .bespoke(EngadgetReviewSummaryWrapperRule.self),
         .bespoke(YahooStoryContainerRule.self),
-        .bespoke(CityLabPromoSummarySectionRule.self),
         .bespoke(TheVergeZoomWrapperAccessibilityRule.self),
         .declarative(DeclarativeSiteRules.liberationArticleBodyWrapper),
         .bespoke(DFarqShareAuthorTailRule.self),
@@ -416,68 +434,9 @@ enum SiteRuleRegistry {
         .declarative(DeclarativeSiteRules.mercurialExampleSection),
         .bespoke(SimonWillisonRecentArticlesRule.self),
         .bespoke(TomRennerTagListRule.self),
-        .bespoke(WikipediaHermitianListPruneRule.self),
         .declarative(DeclarativeSiteRules.ebbPreviousLink),
         .bespoke(XkcdComicChromeCleanupRule.self)
       ]
-    }
-  }
-
-  /// Returns the explicit sibling inclusion decision, if any site rule produced one.
-  static func siblingInclusionDecision(
-    _ sibling: Element,
-    topCandidate: Element,
-    sourceURL: URL?,
-    inspectionContext: InspectionContext? = nil
-  ) throws -> SiblingInclusionDecision? {
-    let host = resolveHost(sourceURL: sourceURL, document: topCandidate.ownerDocument() ?? sibling.ownerDocument())
-    let rules: [SiblingInclusionSiteRule.Type] = [
-      XkcdFooterSiblingRule.self,
-      WordPressFeaturedImageRule.self,
-      SeanGoedeckePostFooterRule.self,
-      GhostArticleChromeRule.self,
-      DevBlogsPostFooterRule.self
     ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if let decision = try rule.shouldIncludeSibling(sibling, topCandidate: topCandidate) {
-        inspectionContext?.recordSiteRuleDecision(
-          phase: SiblingMergeSiteRulePhase.siblingInclude.rawValue,
-          ruleID: rule.id,
-          target: sibling,
-          action: decision ? "include" : "exclude",
-          reason: "explicit-decision"
-        )
-        return SiblingInclusionDecision(ruleID: rule.id, include: decision)
-      }
-    }
-    return nil
-  }
-
-  /// Returns an extracted sub-element from the sibling if any site rule wants to extract one.
-  /// When non-nil is returned, the caller should append the returned element and skip the original sibling.
-  static func siblingExtraction(
-    _ sibling: Element,
-    topCandidate: Element,
-    sourceURL: URL?,
-    inspectionContext: InspectionContext? = nil
-  ) throws -> SiblingExtractionResult? {
-    let host = resolveHost(sourceURL: sourceURL, document: topCandidate.ownerDocument() ?? sibling.ownerDocument())
-    let rules: [SiblingExtractSiteRule.Type] = [
-      WordPressFeaturedImageExtractRule.self
-    ]
-    for rule in rules where rule.appliesTo(host: host) {
-      if let extracted = try rule.extractFromSibling(sibling, topCandidate: topCandidate) {
-        inspectionContext?.recordSiteRuleDecision(
-          phase: SiblingMergeSiteRulePhase.leadingAssociatedContent.rawValue,
-          ruleID: rule.id,
-          target: sibling,
-          action: "extract",
-          result: extracted.element,
-          reason: "sub-element-extracted"
-        )
-        return SiblingExtractionResult(ruleID: rule.id, element: extracted.element, preserveAsIs: extracted.preserveAsIs)
-      }
-    }
-    return nil
   }
 }

@@ -4,9 +4,9 @@ This Xcode project demonstrates the complete `ReaderView` integration on iOS and
 
 ## Run The Demo
 
-1. Open `ReaderKitDemo.xcodeproj` in Xcode 26 or later.
+1. Open `ReaderKitDemo.xcodeproj` in Xcode 27 or later.
 2. Select the shared `ReaderKitDemo` scheme.
-3. Select an iOS 26 or macOS 26 destination.
+3. Select a destination running iOS 26 or later or macOS 26 or later.
 4. Run the app.
 5. Enter an HTTPS article URL and select **Read**.
 

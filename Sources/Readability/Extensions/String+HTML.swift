@@ -12,14 +12,16 @@ import Foundation
 import SwiftSoup
 
 extension String {
-  /// The visible body text of this string parsed as an HTML document.
+  /// The parsed body's text, including text in elements hidden by CSS or attributes.
+  /// This helper does not run article extraction or evaluate layout.
   /// - Throws: A SwiftSoup parsing error if the HTML cannot be parsed.
   public func htmlText() throws -> String {
     let document = try SwiftSoup.parse(self)
     return try document.body()?.text() ?? ""
   }
 
-  /// The absolute URLs of every `<img>` in this string parsed as an HTML document.
+  /// Resolvable image source URLs in document order. Relative sources
+  /// require a base URL in the HTML. Images without a usable src are skipped.
   /// - Throws: A SwiftSoup parsing error if the HTML cannot be parsed.
   public func htmlImageURLs() throws -> [URL] {
     let document = try SwiftSoup.parse(self)

@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 // Copyright 2026 Binary Dreams, LLC.
 // SPDX-License-Identifier: MIT
 

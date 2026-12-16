@@ -47,7 +47,7 @@ enum SubstackTwitterEmbedRule: ArticleCleanerSiteRule {
     }
   }
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for anchor in try articleContent.select("a[data-component-name=\"Twitter2ToDOM\"][href*=\"x.com/\"]").reversed() {
       guard let replacement = try buildNormalizedEmbed(from: anchor) else {
         continue

@@ -5,7 +5,7 @@
 import Foundation
 import SwiftSoup
 
-enum DOMDebugFormatting {
+enum InspectionDOMHelpers {
   /// Concise descriptor used by inspect output and candidate summaries.
   static func conciseElementDescriptor(_ element: Element) -> String {
     let tag = element.tagName().lowercased()
@@ -21,23 +21,8 @@ enum DOMDebugFormatting {
     return desc
   }
 
-  /// Structural node descriptor used by DOM comparison and mismatch reporting.
-  static func structuralNodeDescription(_ node: Node) -> String {
-    if node is TextNode {
-      return "#text"
-    }
-    if let element = node as? Element {
-      var desc = element.tagName().lowercased()
-      let id = element.id()
-      if !id.isEmpty {
-        desc += "#\(id)"
-      }
-      if let className = try? element.className(), !className.isEmpty {
-        desc += ".(\(className))"
-      }
-      return desc
-    }
-    return "node(\(node.nodeName()))"
+  static func location(_ element: Element) -> String {
+    "\(conciseElementDescriptor(element)) @ \(nodePath(element))"
   }
 
   static func elementDepth(_ element: Element) -> Int {
@@ -80,5 +65,3 @@ enum DOMDebugFormatting {
     return "/" + parts.reversed().joined(separator: "/")
   }
 }
-
-typealias InspectionDOMHelpers = DOMDebugFormatting

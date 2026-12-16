@@ -108,18 +108,15 @@ struct HomeView: View {
 
   private var featureChips: some View {
     ViewThatFits(in: .horizontal) {
-      HStack(spacing: 10) {
-        chip("Readability engine", systemImage: "text.magnifyingglass")
-        chip("Native SwiftUI", systemImage: "swift")
-        chip("No WebKit", systemImage: "checkmark.shield")
-      }
-
-      VStack(spacing: 10) {
-        chip("Readability engine", systemImage: "text.magnifyingglass")
-        chip("Native SwiftUI", systemImage: "swift")
-        chip("No WebKit", systemImage: "checkmark.shield")
-      }
+      HStack(spacing: 10) { features }
+      VStack(spacing: 10) { features }
     }
+  }
+
+  @ViewBuilder private var features: some View {
+    chip("Readability engine", systemImage: "text.magnifyingglass")
+    chip("Native SwiftUI", systemImage: "swift")
+    chip("No WebKit", systemImage: "checkmark.shield")
   }
 
   private func chip(_ title: LocalizedStringKey, systemImage: String) -> some View {

@@ -14,4 +14,9 @@ let result = try Readability(
   options: ReadabilityOptions(minimumCharacterCount: 0)
 ).parse()
 
+let inspected = try Readability(html: html).parseWithInspection()
+precondition(inspected.result.content == result.content)
+precondition(inspected.report.selectionReason == .longestAttempt)
+precondition(inspected.report.selectedPassNumber != nil)
+
 print("Readability consumer: \(result.title)")

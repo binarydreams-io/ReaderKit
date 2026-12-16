@@ -20,55 +20,11 @@ extension ArticleCleaner {
       // Skip detached top-level container created after extraction.
       guard div.parent() != nil else { continue }
 
-      // Put consecutive phrasing content into paragraphs.
-      var childNode = div.getChildNodes().first
-      while let current = childNode {
-        var nextSibling = current.nextSibling()
-
-        if isPhrasingContent(current) {
-          var fragment: [Node] = []
-          var cursor: Node? = current
-
-          // Collect consecutive phrasing nodes.
-          while let phrasingNode = cursor, isPhrasingContent(phrasingNode) {
-            nextSibling = phrasingNode.nextSibling()
-            fragment.append(phrasingNode)
-            cursor = nextSibling
-          }
-
-          // Trim surrounding whitespace / <br> from the fragment.
-          while let first = fragment.first, DOMTraversal.isWhitespace(first) {
-            try first.remove()
-            fragment.removeFirst()
-          }
-          while let last = fragment.last, DOMTraversal.isWhitespace(last) {
-            try last.remove()
-            fragment.removeLast()
-          }
-
-          // Wrap non-empty fragment with a <p>.
-          if !fragment.isEmpty {
-            let doc = div.ownerDocument() ?? Document("")
-            let p = try doc.createElement("p")
-
-            if let next = nextSibling {
-              try next.before(p)
-            } else {
-              try div.appendChild(p)
-            }
-
-            for node in fragment where node.parent() != nil {
-              try p.appendChild(node)
-            }
-          }
-        }
-
-        childNode = nextSibling
-      }
+      try DOMTraversal.wrapPhrasingContent(in: div)
 
       // If DIV has exactly one P child and low link density, unwrap to that P.
-      if hasSingleTagInsideElement(div, tag: "P"),
-         try getLinkDensity(div) < 0.25,
+      if DOMTraversal.hasSingleTagInsideElement(div, tag: "P"),
+         try DOMHelpers.getLinkDensity(div) < 0.25,
          !shouldPreserveFigureImageWrapper(div),
          !shouldPreserveMathFormulaWrapper(div),
          let parent = div.parent(),
@@ -81,73 +37,13 @@ extension ArticleCleaner {
       }
 
       // If no block children remain, convert DIV to P.
-      if try !hasChildBlockElement(div) {
+      if !DOMTraversal.hasChildBlockElement(div) {
         if shouldPreserveFigureImageWrapper(div) {
           continue
         }
-        _ = try setNodeTag(div, newTag: "p")
+        _ = try DOMHelpers.setNodeTag(div, newTag: "p")
       }
     }
-  }
-
-  /// Check if element has a single tag inside it
-  func hasSingleTagInsideElement(_ element: Element, tag: String) -> Bool {
-    let children = element.children()
-
-    // Should have exactly 1 element child with given tag
-    guard children.count == 1,
-          children.first?.tagName().uppercased() == tag.uppercased()
-    else {
-      return false
-    }
-
-    // And should have no text nodes with real content
-    let textNodes = element.textNodes()
-    for textNode in textNodes {
-      let trimmed = textNode.text().trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty {
-        return false
-      }
-    }
-
-    return true
-  }
-
-  /// Check if element has any block-level children
-  func hasChildBlockElement(_ element: Element) throws -> Bool {
-    let blockElements = Set(Configuration.divToPElements.map { $0.lowercased() })
-
-    for childNode in element.getChildNodes() {
-      guard let child = childNode as? Element else { continue }
-      if blockElements.contains(child.tagName().lowercased()) {
-        return true
-      }
-      if try hasChildBlockElement(child) {
-        return true
-      }
-    }
-
-    return false
-  }
-
-  private func shouldPreserveFootnoteSection(_ element: Element) -> Bool {
-    let className = ((try? element.className()) ?? "").lowercased()
-    let id = element.id().lowercased()
-    let dataType = ((try? element.attr("data-type")) ?? "").lowercased()
-    let identity = className + " " + id + " " + dataType
-    guard identity.contains("footnote") else {
-      return false
-    }
-
-    if (try? element.select("li[id^='fn']").isEmpty()) == false {
-      return true
-    }
-
-    if (try? element.select("a[href^='#fnref']").isEmpty()) == false {
-      return true
-    }
-
-    return false
   }
 
   /// Remove style attributes and presentational attributes
@@ -174,366 +70,176 @@ extension ArticleCleaner {
     }
   }
 
-  // MARK: - Lazy Image Fixing
-
-  /// Fix lazy-loaded images by converting data-src to src
-  func fixLazyImages(_ element: Element) throws {
-    let images = try element.select("img, picture, figure")
-
-    for img in images {
-      // Remove tiny non-SVG base64 placeholders when alternate image
-      // sources exist on other attributes.
-      let currentSrc = (try? img.attr("src")) ?? ""
-      if let prefix = currentSrc.range(of: "^data:([^;,]+);base64,", options: [.regularExpression, .caseInsensitive]) {
-        let mimePrefix = String(currentSrc[prefix]).lowercased()
-        if !mimePrefix.contains("image/svg+xml") {
-          var srcCouldBeRemoved = false
-          if let attributes = img.getAttributes() {
-            for attr in attributes {
-              if attr.getKey().lowercased() == "src" {
-                continue
-              }
-              if attr.getValue().range(of: "\\.(jpg|jpeg|png|webp)", options: [.regularExpression, .caseInsensitive]) != nil {
-                srcCouldBeRemoved = true
-                break
-              }
-            }
-          }
-
-          if srcCouldBeRemoved {
-            let prefixLength = currentSrc.distance(from: currentSrc.startIndex, to: prefix.upperBound)
-            let payloadLength = currentSrc.count - prefixLength
-            if payloadLength < 133 {
-              try img.removeAttr("src")
-            }
-          }
-        }
-      }
-
-      // If src/srcset already present and not lazy-marked, keep as-is.
-      let src = (try? img.attr("src")) ?? ""
-      let srcset = (try? img.attr("srcset")) ?? ""
-      let className = ((try? img.className()) ?? "").lowercased()
-      if !src.isEmpty || (!srcset.isEmpty && srcset != "null"), !className.contains("lazy") {
-        continue
-      }
-
-      var pendingSrc: String?
-      var pendingSrcset: String?
-
-      if let attributes = img.getAttributes() {
-        for attr in attributes {
-          let key = attr.getKey().lowercased()
-          let value = attr.getValue().trimmingCharacters(in: .whitespacesAndNewlines)
-          if key == "src" || key == "srcset" || key == "alt" || value.isEmpty {
-            continue
-          }
-
-          // srcset-like: "...jpg 1x, ...webp 2x" or "...jpg 480w"
-          if value.range(of: "\\.(jpg|jpeg|png|webp)(\\S*)\\s+\\d", options: [.regularExpression, .caseInsensitive]) != nil {
-            pendingSrcset = pendingSrcset ?? value
-            continue
-          }
-
-          // src-like: single image URL/token
-          if value.range(of: "^\\s*\\S+\\.(jpg|jpeg|png|webp)\\S*\\s*$", options: [.regularExpression, .caseInsensitive]) != nil {
-            pendingSrc = pendingSrc ?? value
-          }
-        }
-      }
-
-      if let pendingSrcset {
-        if img.tagName().uppercased() == "IMG" || img.tagName().uppercased() == "PICTURE" {
-          try img.attr("srcset", pendingSrcset)
-        }
-      }
-
-      if let pendingSrc {
-        if img.tagName().uppercased() == "IMG" || img.tagName().uppercased() == "PICTURE" {
-          try img.attr("src", pendingSrc)
-        } else if img.tagName().uppercased() == "FIGURE" {
-          let hasInnerMedia = (try? img.select("img, picture").isEmpty()) == false
-          if !hasInnerMedia {
-            let doc = img.ownerDocument() ?? Document("")
-            let child = try doc.createElement("img")
-            try child.attr("src", pendingSrc)
-            try img.appendChild(child)
-          }
-        }
-      }
-
-      // Figure can also carry srcset-style attributes without src.
-      if let pendingSrcset, img.tagName().uppercased() == "FIGURE" {
-        let hasInnerMedia = (try? img.select("img, picture").isEmpty()) == false
-        if !hasInnerMedia {
-          let doc = img.ownerDocument() ?? Document("")
-          let child = try doc.createElement("img")
-          try child.attr("srcset", pendingSrcset)
-          try img.appendChild(child)
-        }
-      }
-    }
-  }
-
-  // MARK: - Unwanted Element Removal
-
   func cleanElementsByTag(_ element: Element, tags: [String]) throws {
     let selector = tags.joined(separator: ", ")
     try element.select(selector).remove()
   }
 
-  func removeShortShareElements(_ articleContent: Element) throws {
-    let shareElementThreshold = options.minimumCharacterCount
-
-    for topCandidate in articleContent.children() {
-      let candidates = try topCandidate.select("[class*=share], [id*=share], [class*=sharedaddy], [id*=sharedaddy]")
-      for node in candidates.reversed() {
-        if node === topCandidate {
-          continue
-        }
-
-        let matchString = (((try? node.className()) ?? "") + " " + node.id())
-          .lowercased()
-        guard hasShareElementMarker(matchString) else {
-          continue
-        }
-
-        let textLength = try DOMHelpers.getInnerText(node).count
-        if textLength < shareElementThreshold {
-          try node.remove()
-        }
-      }
-    }
-  }
-
-  private func hasShareElementMarker(_ matchString: String) -> Bool {
-    matchString.range(
-      of: "(^|[\\s_-])(share|sharedaddy)([\\s_-]|$)",
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
-  }
-
   func cleanConditionally(_ root: Element, tag: String) throws {
-    let nodes = try DOMHelpers.selectExcludingRoot(tag, in: root)
-    for node in nodes.reversed() {
-      guard node.parent() != nil else { continue }
-
-      let dataType = ((try? node.attr("data-type")) ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-      if dataType == "footnotes" || dataType == "footnote" {
-        continue
-      }
-
-      if shouldPreserveFootnoteSection(node) {
-        continue
-      }
-
-      let innerText = try DOMHelpers.getInnerText(node)
-      var isList = tag == "ul" || tag == "ol"
-      if !isList && !innerText.isEmpty {
-        var listLength = 0
-        for list in try node.select("ul, ol") {
-          listLength += try DOMHelpers.getInnerText(list).count
-        }
-        isList = Double(listLength) / Double(innerText.count) > 0.9
-      }
-
-      if tag == "table" && isDataTable(node) {
-        continue
-      }
-
-      if hasAncestorTag(node, tag: "table", predicate: isDataTable) {
-        continue
-      }
-
-      if hasAncestorTag(node, tag: "code") {
-        continue
-      }
-
-      var containsDataTable = false
-      for table in try node.select("table") {
-        if isDataTable(table) {
-          containsDataTable = true
-          break
-        }
-      }
-      if containsDataTable {
-        continue
-      }
-
-      let weight = getClassWeight(node)
-      if weight < 0 {
-        try node.remove()
-        continue
-      }
-
-      if getCommaCount(node) >= 10 {
-        continue
-      }
-
-      let p = try node.select("p").count
-      let img = try node.select("img").count
-      let li = try node.select("li").count - 100
-      let input = try node.select("input").count
-      let headingDensity = try getTextDensity(node, tags: ["h1", "h2", "h3", "h4", "h5", "h6"])
-
-      var embedCount = 0
-      for embed in try node.select("object, embed, iframe") {
-        if isAllowedVideoEmbed(embed) {
-          embedCount = -1
-          break
-        }
-        embedCount += 1
-      }
-      if embedCount == -1 {
-        continue
-      }
-
-      if isAdvertisementWord(innerText) || isLoadingWord(innerText) {
-        try node.remove()
-        continue
-      }
-
-      let contentLength = innerText.count
-      let linkDensity = try getLinkDensity(node)
-      let textDensity = try getTextDensity(
-        node,
-        tags: ["span", "li", "td"] + Configuration.divToPElements.map { $0.lowercased() }
-      )
-      let isFigureChild = hasAncestorTag(node, tag: "figure")
-
-      var shouldRemove = false
-      if !isFigureChild && img > 1 && Double(p) / Double(img) < 0.5 {
-        shouldRemove = true
-      } else if !isList && li > p {
-        shouldRemove = true
-      } else if input > p / 3 {
-        shouldRemove = true
-      } else if !isList && !isFigureChild && headingDensity < 0.9 && contentLength < 25 && (img == 0 || img > 2) && linkDensity > 0 {
-        shouldRemove = true
-      } else if !isList && weight < 25 && linkDensity > (0.2 + options.linkDensityModifier) {
-        shouldRemove = true
-      } else if weight >= 25 && linkDensity > (0.5 + options.linkDensityModifier) {
-        shouldRemove = true
-      } else if (embedCount == 1 && contentLength < 75) || embedCount > 1 {
-        shouldRemove = true
-      } else if img == 0, textDensity == 0 {
-        shouldRemove = true
-      }
-
-      if isList, shouldRemove {
-        var hasComplexListItems = false
-        for child in node.children() {
-          if child.children().count > 1 {
-            hasComplexListItems = true
-            break
-          }
-        }
-
-        if !hasComplexListItems {
-          let liCount = try node.select("li").count
-          if img == liCount {
-            shouldRemove = false
-          }
-        }
-      }
-
-      if shouldRemove {
-        try node.remove()
-      }
+    for node in try DOMHelpers.selectExcludingRoot(tag, in: root).reversed() {
+      guard node.parent() != nil, try shouldRemove(node, tag: tag) else { continue }
+      try node.remove()
     }
   }
 
-  private func getCommaCount(_ element: Element) -> Int {
-    let text = (try? DOMHelpers.getInnerText(element)) ?? ""
-    let commaScalars = CharacterSet(charactersIn: ",\u{060C}\u{FE50}\u{FE10}\u{FE11}\u{2E41}\u{2E34}\u{2E32}\u{FF0C}")
-    return text.unicodeScalars.reduce(into: 0) { count, scalar in
-      if commaScalars.contains(scalar) {
-        count += 1
-      }
+  private func shouldRemove(_ node: Element, tag: String) throws -> Bool {
+    let identity = DOMHelpers.getClassAndId(node)
+    if try isProtected(node, identity: identity) {
+      return false
     }
+
+    let weight = getClassWeight(identity)
+    if weight < 0 {
+      return true
+    }
+
+    let text = try DOMHelpers.getInnerText(node)
+    if hasManyCommas(text) {
+      return false
+    }
+    // Disallowed embeds have already been removed during unwanted-element cleanup.
+    if try !node.select("object, embed, iframe, video[src], video source[src], picture source[srcset]").isEmpty() {
+      return false
+    }
+    if isAdvertisementWord(text) || isLoadingWord(text) {
+      return true
+    }
+
+    let length = text.count
+    let isList = try isMostlyList(node, tag: tag, length: length)
+    let images = try node.select("img").count
+    if isList, try isImageList(node, images: images) {
+      return false
+    }
+    if try hasExcessControls(node, list: isList, images: images) {
+      return true
+    }
+
+    return try lacksArticleContent(node, length: length, weight: weight, isList: isList, images: images)
   }
 
-  private func getTextDensity(_ element: Element, tags: [String]) throws -> Double {
-    let textLength = try DOMHelpers.getInnerText(element).count
-    if textLength == 0 {
-      return 0
+  private func lacksArticleContent(
+    _ node: Element, length: Int, weight: Double, isList: Bool, images: Int
+  ) throws -> Bool {
+    let density = try DOMHelpers.getLinkDensity(node, knownTextLength: length)
+    if !isList, length < 25, images == 0 || images > 2, density > 0, !hasAncestorTag(node, tag: "figure"),
+       try textDensity(node, selector: "h1, h2, h3, h4, h5, h6", length: length) < 0.9
+    {
+      return true
     }
+    if weight >= 25 || !isList {
+      let threshold = (weight < 25 ? 0.2 : 0.5) + options.linkDensityModifier
+      if density > threshold {
+        return true
+      }
+    }
+    guard images == 0 else { return false }
+    return try textDensity(node, selector: Self.contentSelector, length: length) == 0
+  }
 
-    var childrenLength = 0
-    let selector = tags.joined(separator: ", ")
+  private func hasExcessControls(_ node: Element, list: Bool, images: Int) throws -> Bool {
+    let paragraphs = try node.select("p").count
+    if images > 1, paragraphs * 2 < images, !hasAncestorTag(node, tag: "figure") {
+      return true
+    }
+    if !list, try node.select("li").count - 100 > paragraphs {
+      return true
+    }
+    return try node.select("input").count > paragraphs / 3
+  }
+
+  private func isProtected(_ node: Element, identity: String) throws -> Bool {
+    let dataType = try node.attr("data-type").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if dataType == "footnote" || dataType == "footnotes" {
+      return true
+    }
+    if DOMHelpers.hasStructuredFootnotes(node, identity: identity, dataType: dataType) {
+      return true
+    }
+    if DOMHelpers.isShareControl(identity), DOMHelpers.containsArticleMedia(node) {
+      return true
+    }
+    if hasAncestorTag(node, tag: "code") || hasAncestorTag(node, tag: "table", predicate: isDataTable) {
+      return true
+    }
+    guard !dataTableNodeIDs.isEmpty else { return false }
+    return try node.select("table").contains(where: isDataTable)
+  }
+
+  private func isMostlyList(_ node: Element, tag: String, length: Int) throws -> Bool {
+    if tag == "ul" || tag == "ol" {
+      return true
+    }
+    return try textDensity(node, selector: "ul, ol", length: length) > 0.9
+  }
+
+  private func isImageList(_ node: Element, images: Int) throws -> Bool {
+    guard !node.children().contains(where: { $0.children().count > 1 }) else { return false }
+    return try images == node.select("li").count
+  }
+
+  private func hasManyCommas(_ text: String) -> Bool {
+    let separators = CharacterSet(charactersIn: ",\u{060C}\u{FE50}\u{FE10}\u{FE11}\u{2E41}\u{2E34}\u{2E32}\u{FF0C}")
+    return text.unicodeScalars.lazy.filter { separators.contains($0) }.prefix(10).count == 10
+  }
+
+  private static let contentSelector = (["span", "li", "td"] + Configuration.divToPElements.map { $0.lowercased() }).joined(separator: ", ")
+
+  private func textDensity(_ element: Element, selector: String, length: Int) throws -> Double {
+    guard length > 0 else { return 0 }
+    var total = 0
     for child in try element.select(selector) {
-      childrenLength += try DOMHelpers.getInnerText(child).count
+      total += try DOMHelpers.getInnerText(child).count
     }
-    return Double(childrenLength) / Double(textLength)
+    return Double(total) / Double(length)
   }
 
   func markDataTables(_ root: Element) throws {
-    for table in try DOMHelpers.selectExcludingRoot("table", in: root) {
-      if ((try? table.attr("role")) ?? "") == "presentation" {
-        continue
-      }
-
-      if ((try? table.attr("datatable")) ?? "") == "0" {
-        continue
-      }
-
-      if !((try? table.attr("summary")) ?? "").isEmpty {
-        dataTableNodeIDs.insert(ObjectIdentifier(table))
-        continue
-      }
-
-      if let caption = try table.select("caption").first(),
-         !caption.getChildNodes().isEmpty
-      {
-        dataTableNodeIDs.insert(ObjectIdentifier(table))
-        continue
-      }
-
-      if (try? table.select("col, colgroup, tfoot, thead, th").isEmpty()) == false {
-        dataTableNodeIDs.insert(ObjectIdentifier(table))
-        continue
-      }
-
-      var hasNestedTable = false
-      for nestedTable in try table.select("table") {
-        if ObjectIdentifier(nestedTable) != ObjectIdentifier(table) {
-          hasNestedTable = true
-          break
-        }
-      }
-      if hasNestedTable {
-        continue
-      }
-
-      let size = try getRowAndColumnCount(table)
-      if size.columns == 1 || size.rows == 1 {
-        continue
-      }
-
-      if size.rows >= 10 || size.columns > 4 || size.rows * size.columns > 10 {
-        dataTableNodeIDs.insert(ObjectIdentifier(table))
-      }
+    for table in try DOMHelpers.selectExcludingRoot("table", in: root) where try containsTabularData(table) {
+      dataTableNodeIDs.insert(ObjectIdentifier(table))
     }
   }
 
-  private func getRowAndColumnCount(_ table: Element) throws -> (rows: Int, columns: Int) {
-    var rows = 0
-    var columns = 0
-
-    for row in try table.select("tr") {
-      let rowspan = Int((try? row.attr("rowspan")) ?? "") ?? 0
-      rows += max(rowspan, 1)
-
-      var columnsInThisRow = 0
-      for cell in try row.select("td") {
-        let colspan = Int((try? cell.attr("colspan")) ?? "") ?? 0
-        columnsInThisRow += max(colspan, 1)
-      }
-      columns = max(columns, columnsInThisRow)
+  private func containsTabularData(_ table: Element) throws -> Bool {
+    guard try table.attr("role") != "presentation", try table.attr("datatable") != "0" else { return false }
+    if try !table.attr("summary").isEmpty {
+      return true
+    }
+    if let caption = try table.select("caption").first(), !caption.getChildNodes().isEmpty {
+      return true
+    }
+    if try !table.select("col, colgroup, tfoot, thead, th").isEmpty() {
+      return true
+    }
+    if try table.select("table").contains(where: { $0 !== table }) {
+      return false
     }
 
+    let size = try getRowAndColumnCount(table)
+    guard size.rows > 1, size.columns > 1 else { return false }
+    return size.rows >= 10 || size.columns > 4 || size.rows * size.columns > 10
+  }
+
+  private func getRowAndColumnCount(_ table: Element) throws -> (rows: Int, columns: Int) {
+    /// Larger values cannot affect the classification. Bound each addend
+    /// before addition, even when an attribute contains Int.max.
+    func span(_ cell: Element, _ name: String, limit: Int) -> Int {
+      let value = Int((try? cell.attr(name)) ?? "") ?? 1
+      return min(max(1, value), limit)
+    }
+
+    var rows = 0
+    var columns = 0
+    for (index, row) in try table.select("tr").enumerated() {
+      let rowNumber = min(index + 1, 10)
+      rows = max(rows, rowNumber)
+      var width = 0
+      for cell in row.children() where ["td", "th"].contains(cell.tagName().lowercased()) {
+        rows = max(rows, min(10, rowNumber - 1 + span(cell, "rowspan", limit: 10)))
+        width = min(5, width + span(cell, "colspan", limit: 5))
+      }
+      columns = max(columns, width)
+    }
     return (rows, columns)
   }
 
@@ -551,7 +257,7 @@ extension ArticleCleaner {
   /// Preserve wrappers for math-render image blocks (for example Wikimedia math formulas),
   /// where Mozilla keeps `div > p > img` structure.
   private func shouldPreserveMathFormulaWrapper(_ element: Element) -> Bool {
-    guard hasSingleTagInsideElement(element, tag: "P") else { return false }
+    guard DOMTraversal.hasSingleTagInsideElement(element, tag: "P") else { return false }
     return (try? element.select("p > img[src*='/media/math/render/']")).map { !$0.isEmpty() } ?? false
   }
 
@@ -567,54 +273,12 @@ extension ArticleCleaner {
       .range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
   }
 
-  /// Remove iframe/object/embed nodes unless they match allowed video patterns.
-  func removeDisallowedEmbeds(_ element: Element) throws {
-    let embeds = try element.select("iframe, object, embed")
-    for embed in embeds where !isAllowedVideoEmbed(embed) {
-      try embed.remove()
-    }
-  }
-
-  private func isAllowedVideoEmbed(_ element: Element) -> Bool {
-    let pattern = options.allowedVideoURLPattern
-
-    if let attrs = element.getAttributes() {
-      for attr in attrs {
-        if attr.getValue().range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
-          return true
-        }
-      }
-    }
-
-    if element.tagName().lowercased() == "object",
-       let html = try? element.html(),
-       html.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
-    {
-      return true
-    }
-
-    return false
-  }
-
-  /// Clean headers that are likely not part of the content
-  func cleanHeaders(_ element: Element) throws {
-    let headers = try element.select("h1, h2")
-
-    for header in headers {
-      let classWeight = getClassWeight(header)
-      if classWeight < 0 {
-        try header.remove()
-      }
-    }
-  }
-
   /// Get class/id weight for an element
-  private func getClassWeight(_ element: Element) -> Double {
+  private func getClassWeight(_ classAndId: String) -> Double {
     guard allowWeightClasses else { return 0 }
     var weight: Double = 0
-    let classAndId = DOMHelpers.getClassAndId(element)
 
-    if Configuration.matchesNegativePattern(classAndId) {
+    if !Configuration.matchedNegativePatterns(in: classAndId).isEmpty {
       weight -= 25
     }
     if Configuration.positivePatterns.contains(where: { classAndId.contains($0) }) {
@@ -631,20 +295,20 @@ extension ArticleCleaner {
     let tables = try element.select("table")
 
     for table in tables {
-      let tbody: Element = if hasSingleTagInsideElement(table, tag: "TBODY"), let firstChild = table.children().first {
+      let tbody: Element = if DOMTraversal.hasSingleTagInsideElement(table, tag: "TBODY"), let firstChild = table.children().first {
         firstChild
       } else {
         table
       }
 
-      guard hasSingleTagInsideElement(tbody, tag: "TR"), let row = tbody.children().first else {
+      guard DOMTraversal.hasSingleTagInsideElement(tbody, tag: "TR"), let row = tbody.children().first else {
         continue
       }
 
       let cellTag: String
-      if hasSingleTagInsideElement(row, tag: "TD") {
+      if DOMTraversal.hasSingleTagInsideElement(row, tag: "TD") {
         cellTag = "TD"
-      } else if hasSingleTagInsideElement(row, tag: "TH") {
+      } else if DOMTraversal.hasSingleTagInsideElement(row, tag: "TH") {
         cellTag = "TH"
       } else {
         continue
@@ -658,10 +322,10 @@ extension ArticleCleaner {
       }
 
       // Determine new tag based on content
-      let allPhrasing = cell.getChildNodes().allSatisfy { isPhrasingContent($0) }
+      let allPhrasing = cell.getChildNodes().allSatisfy { DOMTraversal.isPhrasingContent($0) }
       let newTag = allPhrasing ? "p" : "div"
 
-      let newElement = try setNodeTag(cell, newTag: newTag)
+      let newElement = try DOMHelpers.setNodeTag(cell, newTag: newTag)
       if newTag == "p" {
         try newElement.removeAttr("dir")
       }
@@ -713,18 +377,10 @@ extension ArticleCleaner {
 
   /// Remove empty paragraph elements
   func removeEmptyParagraphs(_ element: Element) throws {
-    let paragraphs = try element.select("p")
-
-    for p in paragraphs {
-      // Check if paragraph has no meaningful content
-      let text = try p.text().trimmingCharacters(in: .whitespaces)
-
-      // Match Mozilla: treat only img/embed/object/iframe as paragraph content elements.
-      let contentElements = try p.select("img, embed, object, iframe").count
-
-      if text.isEmpty, contentElements == 0 {
-        try p.remove()
-      }
+    for paragraph in try element.select("p") {
+      guard try paragraph.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            !DOMHelpers.containsArticleMedia(paragraph) else { continue }
+      try paragraph.remove()
     }
   }
 
@@ -733,7 +389,7 @@ extension ArticleCleaner {
     let h1s = try element.select("h1")
 
     for h1 in h1s {
-      _ = try setNodeTag(h1, newTag: "h2")
+      _ = try DOMHelpers.setNodeTag(h1, newTag: "h2")
     }
   }
 }

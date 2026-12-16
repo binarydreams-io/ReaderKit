@@ -17,16 +17,13 @@ enum JohnDCookRelatedPostsRule: ArticleCleanerSiteRule {
   static let id = "johndcook-related-posts"
   static let hosts: [String]? = ["johndcook.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     for heading in try articleContent.select("h2").reversed() {
       let text = ((try? DOMHelpers.getInnerText(heading)) ?? "")
         .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .lowercased()
-      guard text == "related posts" else { continue }
-      guard heading.parent()?.tagName().lowercased() == "div" else { continue }
-
-      guard let list = try heading.nextElementSibling(), list.tagName().lowercased() == "ul" else {
+      guard text == "related posts", heading.parent()?.tagName().lowercased() == "div", let list = try heading.nextElementSibling(), list.tagName().lowercased() == "ul" else {
         continue
       }
       let items = (try? list.select("> li")) ?? Elements()

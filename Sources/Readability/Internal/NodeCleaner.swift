@@ -7,36 +7,13 @@ import SwiftSoup
 
 /// Node cleaner for removing noise elements during article extraction
 /// Mirrors Mozilla Readability.js cleanup functionality
-final class NodeCleaner {
-  private let options: ReadabilityOptions
-  private let shouldKeepBylineContainerHook: (Element) throws -> Bool
-  private let shouldKeepUnlikelyCandidateHook: (Element) -> Bool
-  private var articleTitle: String = ""
-  private var articleByline: String?
+struct NodeCleaner {
+  private let articleTitle: String
+  private let rules: SiteRuleRegistry
 
-  init(
-    options: ReadabilityOptions,
-    shouldKeepBylineContainer: @escaping (Element) throws -> Bool = { _ in false },
-    shouldKeepUnlikelyCandidate: @escaping (Element) -> Bool = { _ in false }
-  ) {
-    self.options = options
-    self.shouldKeepBylineContainerHook = shouldKeepBylineContainer
-    self.shouldKeepUnlikelyCandidateHook = shouldKeepUnlikelyCandidate
-  }
-
-  /// Set the article title for duplicate detection
-  func setArticleTitle(_ title: String) {
-    articleTitle = title
-  }
-
-  /// Set the article byline if already found
-  func setArticleByline(_ byline: String?) {
-    articleByline = byline
-  }
-
-  /// Get the extracted byline from content
-  func getExtractedByline() -> String? {
-    articleByline
+  init(articleTitle: String = "", rules: SiteRuleRegistry = SiteRuleRegistry()) {
+    self.articleTitle = articleTitle
+    self.rules = rules
   }
 
   // MARK: - Unlikely Candidate Removal
@@ -52,16 +29,13 @@ final class NodeCleaner {
     var node: Element? = element
 
     while let current = node {
-      let matchString = getMatchString(current)
+      let matchString = DOMHelpers.getClassAndId(current)
 
       // Check for unlikely candidates
       if shouldRemoveAsUnlikelyCandidate(current, matchString: matchString) {
-        // Before removing, rescue any WordPress featured image buried inside this
-        // container.  Some WordPress block-editor layouts nest the featured image
-        // inside a header-like wrapper whose class matches the "header" unlikely
-        // pattern.  Inserting the figure as a sibling before the removal keeps it
-        // in the candidate tree so the sibling-merge phase can include it.
-        try rescueWordPressFeaturedImage(from: current)
+        if let rescue = try rules.siblingExtraction(current, beforeRemoval: true) {
+          try current.before(rescue.element)
+        }
         node = DOMTraversal.removeAndGetNext(current)
         continue
       }
@@ -86,10 +60,9 @@ final class NodeCleaner {
   private func shouldRemoveAsUnlikelyCandidate(_ element: Element, matchString: String) -> Bool {
     let tagName = element.tagName().uppercased()
 
-    // Don't remove body or anchor tags
-    if tagName == "BODY" || tagName == "A" {
-      return false
-    }
+    guard tagName != "BODY", tagName != "A",
+          Configuration.unlikelyCandidates.contains(where: { matchString.contains($0) }),
+          !Configuration.okMaybeItsACandidate.contains(where: { matchString.contains($0) }) else { return false }
 
     // Keep explicit schema.org article body containers.
     let itemprop = ((try? element.attr("itemprop")) ?? "").lowercased()
@@ -100,75 +73,22 @@ final class NodeCleaner {
     // Site rules can protect structurally-legitimate content that collides
     // with a generic unlikely-candidate pattern (e.g. Firefox Nightly's
     // "#comments"/"#adjacent-posts" ids, The Verge's "newsletter-wrapper" class).
-    if shouldKeepUnlikelyCandidateHook(element) {
+    if rules.shouldKeepUnlikelyCandidate(element) {
       return false
     }
 
     // Preserve structured footnote sections. Markdown/static-site generators
     // often use classes like "footnote" which collide with unlikely patterns,
     // but the contained ordered list and backrefs are part of the article body.
-    if shouldKeepFootnoteSection(element) {
-      return false
-    }
-
-    // Check for unlikely candidate patterns
-    if matchesUnlikelyCandidate(matchString),
-       !matchesOkMaybeItsACandidate(matchString),
-       !DOMTraversal.hasAncestorTag(element, tagName: "table", maxDepth: 3),
-       !DOMTraversal.hasAncestorTag(element, tagName: "code", maxDepth: 3)
+    let dataType = (try? element.attr("data-type").lowercased()) ?? ""
+    if DOMHelpers.hasStructuredFootnotes(element, identity: matchString, dataType: dataType) ||
+      (DOMHelpers.isShareControl(matchString) && DOMHelpers.containsArticleMedia(element))
     {
-      return true
-    }
-
-    return false
-  }
-
-  private func shouldKeepFootnoteSection(_ element: Element) -> Bool {
-    let identity = getMatchString(element)
-    let dataType = ((try? element.attr("data-type")) ?? "").lowercased()
-    guard identity.contains("footnote") || dataType.contains("footnote") else {
       return false
     }
 
-    if (try? element.select("li[id^='fn']").isEmpty()) == false {
-      return true
-    }
-
-    if (try? element.select("a[href^='#fnref']").isEmpty()) == false {
-      return true
-    }
-
-    return false
-  }
-
-  /// Rescue a WordPress featured image from inside a container that is about to be
-  /// removed as an unlikely candidate.
-  ///
-  /// If the container holds a `figure.wp-block-post-featured-image`, extract it and
-  /// insert a wrapper `<div>` containing a clone of the figure as a preceding sibling
-  /// before the removal happens.  Wrapping in a `<div>` lets `WordPressFeaturedImageExtractRule`
-  /// recognise the rescued sibling and prepend the figure into the content element —
-  /// producing the same output structure as cases where the featured image already lives
-  /// in a dedicated wrapper div (e.g. 1a23-1).
-  private func rescueWordPressFeaturedImage(from element: Element) throws {
-    guard let figure = try element.select("figure.wp-block-post-featured-image").first() else { return }
-    guard DOMHelpers.isProbablyVisible(figure) else { return }
-    guard let parent = element.parent() else { return }
-    let doc = figure.ownerDocument() ?? Document("")
-    let clone = try DOMHelpers.cloneElement(figure, in: doc)
-    // Wrap the clone in a <div> so WordPressFeaturedImageExtractRule can handle it
-    // through the collectLeadingAssociatedContent path (same as 1a23-1 layout).
-    let wrapper = try doc.createElement("div")
-    try wrapper.appendChild(clone)
-    // Insert the wrapper before the container element in its parent.
-    let siblings = parent.children()
-    guard let idx = siblings.firstIndex(where: { $0 === element }) else { return }
-    if idx == 0 {
-      try parent.prependChild(wrapper)
-    } else {
-      let before = siblings[idx - 1]
-      _ = try before.after(wrapper)
-    }
+    return !DOMTraversal.hasAncestorTag(element, tagName: "table", maxDepth: 3) &&
+      !DOMTraversal.hasAncestorTag(element, tagName: "code", maxDepth: 3)
   }
 
   /// Check if element should be removed by ARIA role
@@ -193,63 +113,39 @@ final class NodeCleaner {
 
   // MARK: - Byline Extraction
 
-  /// Check if a node contains a valid byline and extract it
-  /// - Parameters:
-  ///   - node: Element to check
-  ///   - matchString: Class and id string for matching
-  /// - Returns: True if byline was found and node should be removed
-  func checkAndExtractByline(_ node: Element, matchString: String) -> Bool {
-    // Skip if we already have a byline
-    guard articleByline == nil else { return false }
-
-    guard isValidByline(node, matchString: matchString) else { return false }
-
-    // Look for itemprop="name" child for more accurate author name
-    if let nameNode = findItemPropNameNode(startingAt: node) {
-      let extracted = (try? nameNode.text().trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
-      articleByline = normalizeByline(extracted, in: node)
-    } else if let authorLinkText = findAuthorLinkText(startingAt: node) {
-      articleByline = normalizeByline(authorLinkText, in: node)
-    } else {
-      articleByline = bylineTextPreservingWhitespace(from: node)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    if let byline = articleByline {
-      articleByline = stripTrailingDatelineTime(byline)
-    }
-
-    if let byline = articleByline, looksLikeURLText(byline) {
-      articleByline = nil
-      return false
-    }
-
-    if (try? shouldKeepBylineContainerHook(node)) == true {
-      return false
-    }
-
-    return true
+  struct BylineMatch {
+    let text: String
+    let removeContainer: Bool
   }
 
-  /// Check if element is a valid byline
-  private func isValidByline(_ node: Element, matchString: String) -> Bool {
-    let rel = (try? node.attr("rel").lowercased()) ?? ""
-    let itemprop = (try? node.attr("itemprop").lowercased()) ?? ""
-    let textContent = (try? node.text()) ?? ""
-    let bylineLength = textContent.trimmingCharacters(in: .whitespacesAndNewlines).count
+  func bylineMatch(in node: Element) throws -> BylineMatch? {
+    let identity = DOMHelpers.getClassAndId(node)
+    guard try node.attr("rel").lowercased() == "author" ||
+      node.attr("itemprop").lowercased().contains("author") ||
+      Configuration.bylinePatterns.contains(where: { identity.contains($0) }) else { return nil }
 
-    // Check for author indicators
-    let isAuthorRel = rel == "author"
-    let isAuthorItemprop = itemprop.contains("author")
-    let matchesBylinePattern = matchesBylinePattern(matchString)
-    if shouldRejectBylineNode(node, matchString: matchString) {
-      return false
+    let text = try node.text().trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, text.count < 100,
+          !shouldRejectBylineNode(node, matchString: identity, text: text.lowercased()) else { return nil }
+
+    let byline = stripTrailingDatelineTime(try authorText(in: node))
+    guard !byline.isEmpty, !looksLikeURLText(byline) else { return nil }
+    return try BylineMatch(text: byline, removeContainer: !rules.shouldKeepBylineContainer(node))
+  }
+
+  private func authorText(in node: Element) throws -> String {
+    if let name = findItemPropNameNode(startingAt: node) {
+      let value = try name.text().trimmingCharacters(in: .whitespacesAndNewlines)
+      if !value.isEmpty {
+        return value
+      }
     }
-
-    // Must have author indicator, non-empty content, and reasonable length
-    return (isAuthorRel || isAuthorItemprop || matchesBylinePattern) &&
-      bylineLength > 0 &&
-      bylineLength < 100
+    // Preserve original spacing and a leading "By" in non-structured bylines.
+    let raw = DOMHelpers.rawText(in: node).trimmingCharacters(in: .whitespacesAndNewlines)
+    if raw.lowercased().hasPrefix("by ") {
+      return raw
+    }
+    return findAuthorLinkText(startingAt: node) ?? raw
   }
 
   /// Find child node with itemprop="name"
@@ -296,43 +192,8 @@ final class NodeCleaner {
     return nil
   }
 
-  private func normalizeByline(_ extracted: String, in node: Element) -> String {
-    let cleanExtracted = extracted.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !cleanExtracted.isEmpty else { return cleanExtracted }
-    let nodeText = bylineTextPreservingWhitespace(from: node)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    let hasItempropName = ((try? node.select("[itemprop~=name]").isEmpty()) ?? true) == false
-    if nodeText.lowercased().hasPrefix("by "),
-       !hasItempropName,
-       nodeText.lowercased().contains(cleanExtracted.lowercased())
-    {
-      return nodeText
-    }
-    return cleanExtracted
-  }
-
-  private func bylineTextPreservingWhitespace(from element: Element) -> String {
-    func collect(_ node: Node, into output: inout String) {
-      if let textNode = node as? TextNode {
-        output.append(textNode.getWholeText())
-        return
-      }
-      if let childElement = node as? Element {
-        for child in childElement.getChildNodes() {
-          collect(child, into: &output)
-        }
-      }
-    }
-
-    var result = ""
-    for node in element.getChildNodes() {
-      collect(node, into: &result)
-    }
-    return result
-  }
-
-  private func shouldRejectBylineNode(_ node: Element, matchString: String) -> Bool {
-    if isWithinCommentsContainer(node) {
+  private func shouldRejectBylineNode(_ node: Element, matchString: String, text: String) -> Bool {
+    if isWithinCommentsContainer(node, identity: matchString) {
       return true
     }
     if DOMTraversal.hasAncestorTag(node, tagName: "pre") {
@@ -355,14 +216,10 @@ final class NodeCleaner {
     if hasRoleTitle {
       return true
     }
-    let text = ((try? node.text()) ?? "").lowercased()
-    if text.contains("buzzfeed news reporter") || text.contains("promoted by") {
-      return true
-    }
-    return false
+    return text.contains("buzzfeed news reporter") || text.contains("promoted by")
   }
 
-  private func isWithinCommentsContainer(_ node: Element) -> Bool {
+  private func isWithinCommentsContainer(_ node: Element, identity: String) -> Bool {
     if DOMTraversal.hasAncestorTag(node, tagName: "div", maxDepth: 8, filter: { ancestor in
       ancestor.id().trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "comments"
     }) {
@@ -373,11 +230,7 @@ final class NodeCleaner {
     }) {
       return true
     }
-    let classAndId = getMatchString(node)
-    if classAndId.contains("comment-") || classAndId.contains("comments") {
-      return true
-    }
-    return false
+    return identity.contains("comment-") || identity.contains("comments")
   }
 
   private func looksLikeURLText(_ text: String) -> Bool {
@@ -437,65 +290,6 @@ final class NodeCleaner {
     return textSimilarity(articleTitle, heading) > 0.75
   }
 
-  // MARK: - Visibility Check
-
-  /// Check if element is probably visible
-  /// - Parameter node: Element to check
-  /// - Returns: True if element is visible
-  func isProbablyVisible(_ node: Element) -> Bool {
-    VisibilityRules.isProbablyVisibleForScoring(node)
-  }
-
-  // MARK: - Modal Dialog Check
-
-  /// Check if element is a modal dialog (aria-modal="true" and role="dialog")
-  /// - Parameter node: Element to check
-  /// - Returns: True if element is a modal dialog
-  func isModalDialog(_ node: Element) -> Bool {
-    let ariaModal = (try? node.attr("aria-modal")) ?? ""
-    let role = (try? node.attr("role")) ?? ""
-    return ariaModal == "true" && role == "dialog"
-  }
-
-  // MARK: - Pattern Matching
-
-  /// Get match string (class + id) for pattern matching
-  private func getMatchString(_ element: Element) -> String {
-    let className = (try? element.className()) ?? ""
-    let id = element.id()
-    return "\(className) \(id)".lowercased()
-  }
-
-  /// Check if string matches unlikely candidates pattern
-  private func matchesUnlikelyCandidate(_ string: String) -> Bool {
-    for pattern in Configuration.unlikelyCandidates {
-      if string.range(of: pattern, options: .regularExpression) != nil {
-        return true
-      }
-    }
-    return false
-  }
-
-  /// Check if string matches okMaybeItsACandidate pattern
-  private func matchesOkMaybeItsACandidate(_ string: String) -> Bool {
-    for pattern in Configuration.okMaybeItsACandidate {
-      if string.contains(pattern) {
-        return true
-      }
-    }
-    return false
-  }
-
-  /// Check if string matches byline pattern
-  private func matchesBylinePattern(_ string: String) -> Bool {
-    for pattern in Configuration.bylinePatterns {
-      if string.range(of: pattern, options: .regularExpression) != nil {
-        return true
-      }
-    }
-    return false
-  }
-
   // MARK: - Text Similarity
 
   /// Calculate text similarity between two strings
@@ -525,36 +319,5 @@ final class NodeCleaner {
       .lowercased()
       .components(separatedBy: CharacterSet.alphanumerics.inverted)
       .filter { !$0.isEmpty }
-  }
-
-  // MARK: - Element Removal with Tracking
-
-  /// Remove elements that match filter function
-  /// - Parameters:
-  ///   - element: Root element
-  ///   - filter: Filter function that returns true for elements to remove
-  /// - Throws: SwiftSoup errors
-  func removeMatchingElements(from element: Element, filter: (Element, String) -> Bool) throws {
-    let endOfSearchMarker = DOMTraversal.getNextNode(element, ignoreSelfAndKids: true)
-    var node: Element? = element
-
-    while let current = node, current !== endOfSearchMarker {
-      let matchString = getMatchString(current)
-
-      if filter(current, matchString) {
-        node = DOMTraversal.removeAndGetNext(current)
-      } else {
-        node = DOMTraversal.getNextNode(current)
-      }
-    }
-  }
-}
-
-// MARK: - String Extensions
-
-extension String {
-  /// Check if string contains pattern using regex
-  func matches(pattern: String) -> Bool {
-    range(of: pattern, options: .regularExpression) != nil
   }
 }

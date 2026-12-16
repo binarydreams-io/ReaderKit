@@ -18,11 +18,7 @@ enum MacRumorsArticleChromeRule: ArticleCleanerSiteRule {
   static let id = "macrumors-article-chrome"
   static let hosts: [String]? = ["macrumors.com"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
-    guard isMacRumorsContent(articleContent) else {
-      return
-    }
-
+  static func clean(_ articleContent: Element) throws {
     for header in try articleContent.select("header").reversed() {
       let hasMacRumorsLogo = (try? header.select("a#logo[aria-label=\"MacRumors Home Page\"]").isEmpty()) == false
       let hasTipLink = (try? header.select("a[aria-label=\"Let us know - submit a tip\"]").isEmpty()) == false
@@ -41,7 +37,9 @@ enum MacRumorsArticleChromeRule: ArticleCleanerSiteRule {
     }
 
     for form in try articleContent.select("form#mc-embedded-subscribe-form").reversed() {
-      if let parent = form.parent() {
+      if let parent = form.parent(), parent !== articleContent,
+         parent.children().count == 1, parent.ownText().isEmpty
+      {
         let parentText = normalizedText(parent)
         if parentText.contains("get weekly top macrumors stories in your inbox") ||
           parentText.contains("leave this field empty")
@@ -59,37 +57,5 @@ enum MacRumorsArticleChromeRule: ArticleCleanerSiteRule {
       .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
-  }
-
-  private static func isMacRumorsContent(_ articleContent: Element) -> Bool {
-    if (try? articleContent.select("form#mc-embedded-subscribe-form").isEmpty()) == false {
-      return true
-    }
-    if (try? articleContent.select("a#logo[aria-label=\"MacRumors Home Page\"]").isEmpty()) == false {
-      return true
-    }
-    if (try? articleContent.select("a[aria-label=\"Let us know - submit a tip\"]").isEmpty()) == false {
-      return true
-    }
-
-    guard let document = articleContent.ownerDocument() else {
-      return false
-    }
-
-    let siteName = ((try? document.select("meta[property=og:site_name]").first()?.attr("content")) ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
-    if siteName == "macrumors" {
-      return true
-    }
-
-    let canonical = ((try? document.select("link[rel=canonical]").first()?.attr("href")) ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
-    if canonical.contains("macrumors.com") {
-      return true
-    }
-
-    return document.location().lowercased().contains("macrumors.com")
   }
 }

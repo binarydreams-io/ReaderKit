@@ -18,47 +18,16 @@ enum WikipediaMathDisplayBlockRule: SerializationSiteRule {
   static let hosts: [String]? = ["wikipedia.org"]
 
   static func apply(to articleContent: Element) throws {
-    let wikiLinkCount = (try? articleContent.select("a[href*='/wiki/']").count) ?? 0
-    guard wikiLinkCount >= 20 else { return }
+    guard try articleContent.select("a[href*='/wiki/']").count >= 20 else { return }
 
-    let paragraphs = try articleContent.select("p")
-    for paragraph in paragraphs {
-      guard let parent = paragraph.parent() else { continue }
-
-      let directMathImages = try paragraph.select("img[src*='/media/math/render/']").array().filter { image in
-        image.parent() === paragraph
-      }
-      guard directMathImages.count == 1 else { continue }
-
-      // Only wrap display formula lines that are image-only paragraphs.
-      let hasElementChildExceptImg = paragraph.children().array().contains { $0.tagName().lowercased() != "img" }
-      if hasElementChildExceptImg {
+    for paragraph in try articleContent.select("p") {
+      guard DOMTraversal.hasSingleTagInsideElement(paragraph, tag: "img"),
+            let image = paragraph.children().first,
+            try image.attr("src").contains("/media/math/render/"),
+            let parent = paragraph.parent() else { continue }
+      if DOMHelpers.isAnonymousDiv(parent), DOMTraversal.hasSingleTagInsideElement(parent, tag: "p") {
         continue
       }
-
-      let text = ((try? paragraph.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      if !text.isEmpty {
-        continue
-      }
-
-      if parent.tagName().lowercased() == "div",
-         parent.children().count == 1,
-         parent.children().first() === paragraph
-      {
-        var attrCount = 0
-        if let attributes = parent.getAttributes() {
-          for _ in attributes {
-            attrCount += 1
-          }
-        }
-        if parent.id().isEmpty,
-           ((try? parent.className()) ?? "").isEmpty,
-           attrCount == 0
-        {
-          continue
-        }
-      }
-
       let doc = paragraph.ownerDocument() ?? Document("")
       let wrapper = try doc.createElement("div")
       try paragraph.replaceWith(wrapper)

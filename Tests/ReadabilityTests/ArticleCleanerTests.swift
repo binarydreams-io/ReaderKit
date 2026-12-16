@@ -11,140 +11,6 @@ import Testing
 @Suite("Article Cleaner Tests")
 struct ArticleCleanerTests {
 
-  // MARK: - isPhrasingContent Tests
-
-  @Test
-  func `isPhrasingContent returns true for text nodes`() throws {
-    let html = "<p>Text</p>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let p = try #require(doc.select("p").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    // The text node inside p is phrasing content
-    let textNodes = p.textNodes()
-    #expect(textNodes.count > 0)
-    for textNode in textNodes {
-      #expect(cleaner.isPhrasingContent(textNode) == true)
-    }
-  }
-
-  @Test
-  func `isPhrasingContent returns true for inline elements`() throws {
-    let html = "<p><span>Text</span><strong>Bold</strong></p>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let span = try #require(doc.select("span").first())
-    let strong = try #require(doc.select("strong").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.isPhrasingContent(span) == true)
-    #expect(cleaner.isPhrasingContent(strong) == true)
-  }
-
-  @Test
-  func `isPhrasingContent returns false for block elements`() throws {
-    let html = "<div><p>Text</p></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let p = try #require(doc.select("p").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.isPhrasingContent(p) == false)
-  }
-
-  @Test
-  func `isPhrasingContent handles A with phrasing children`() throws {
-    let html = "<a href='#'><span>Text</span></a>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let a = try #require(doc.select("a").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.isPhrasingContent(a) == true)
-  }
-
-  // MARK: - hasSingleTagInsideElement Tests
-
-  @Test
-  func `hasSingleTagInsideElement returns true for single child`() throws {
-    let html = "<div><p>Text</p></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.hasSingleTagInsideElement(div, tag: "p") == true)
-  }
-
-  @Test
-  func `hasSingleTagInsideElement returns false for wrong tag`() throws {
-    let html = "<div><span>Text</span></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.hasSingleTagInsideElement(div, tag: "p") == false)
-  }
-
-  @Test
-  func `hasSingleTagInsideElement returns false for multiple children`() throws {
-    let html = "<div><p>One</p><p>Two</p></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.hasSingleTagInsideElement(div, tag: "p") == false)
-  }
-
-  @Test
-  func `hasSingleTagInsideElement returns false with text content`() throws {
-    let html = "<div>Text<p>Para</p></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(cleaner.hasSingleTagInsideElement(div, tag: "p") == false)
-  }
-
-  // MARK: - hasChildBlockElement Tests
-
-  @Test
-  func `hasChildBlockElement detects block children`() throws {
-    let html = "<div><p>Text</p></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(try cleaner.hasChildBlockElement(div) == true)
-  }
-
-  @Test
-  func `hasChildBlockElement returns false for inline only`() throws {
-    let html = "<div><span>Text</span><em>Em</em></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(try cleaner.hasChildBlockElement(div) == false)
-  }
-
-  @Test
-  func `hasChildBlockElement checks nested elements`() throws {
-    let html = "<div><span><p>Nested</p></span></div>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let div = try #require(doc.select("div").first())
-
-    let cleaner = ArticleCleaner(options: .default)
-
-    #expect(try cleaner.hasChildBlockElement(div) == true)
-  }
-
   // MARK: - setNodeTag Tests
 
   @Test
@@ -153,8 +19,7 @@ struct ArticleCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = ArticleCleaner(options: .default)
-    let p = try cleaner.setNodeTag(div, newTag: "p")
+    let p = try DOMHelpers.setNodeTag(div, newTag: "p")
 
     #expect(p.tagName().lowercased() == "p")
     #expect(p.hasClass("test"))
@@ -168,8 +33,7 @@ struct ArticleCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let div = try #require(doc.select("div").first())
 
-    let cleaner = ArticleCleaner(options: .default)
-    let p = try cleaner.setNodeTag(div, newTag: "p")
+    let p = try DOMHelpers.setNodeTag(div, newTag: "p")
 
     #expect(p.tagName().lowercased() == "p")
     #expect(p.id() == "x")
@@ -262,7 +126,7 @@ struct ArticleCleanerTests {
     let doc = try SwiftSoup.parse(html, "https://maurycyz.com/projects/mcufont/")
     let article = try #require(doc.select("main").first())
 
-    let cleaner = ArticleCleaner(options: .default)
+    let cleaner = ArticleCleaner(options: .default, rules: SiteRuleRegistry(document: doc))
     try cleaner.prepArticle(article)
 
     #expect(try (article.select("b[title=Publication]").isEmpty()) == true)
@@ -329,7 +193,7 @@ struct ArticleCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let article = try #require(doc.select("article").first())
 
-    let cleaner = ArticleCleaner(options: .default, sourceURL: URL(string: "https://www.cnn.com/2026/01/01/example/index.html"))
+    let cleaner = ArticleCleaner(options: .default, rules: SiteRuleRegistry(sourceURL: URL(string: "https://www.cnn.com/2026/01/01/example/index.html")))
     try cleaner.prepArticle(article)
 
     #expect(try article.text().contains("Paragraph one"))
@@ -389,7 +253,7 @@ struct ArticleCleanerTests {
     let doc = try SwiftSoup.parseBodyFragment(html)
     let article = try #require(doc.select("article").first())
 
-    let cleaner = ArticleCleaner(options: .default, sourceURL: URL(string: "https://example.substack.com/p/example"))
+    let cleaner = ArticleCleaner(options: .default, rules: SiteRuleRegistry(sourceURL: URL(string: "https://example.substack.com/p/example")))
     try cleaner.prepArticle(article)
 
     #expect(try (article.select("div#discussion").isEmpty()) == true)
@@ -406,36 +270,29 @@ struct ArticleCleanerTests {
   func `postProcessArticle normalizes Substack Twitter2ToDOM widgets`() throws {
     let html = """
     <article>
-        <a href="https://x.com/philogroves/status/2042195139477557499?s=61" target="_blank" rel="noopener noreferrer" data-component-name="Twitter2ToDOM">
-            <div data-attrs="{&quot;url&quot;:&quot;https://x.com/philogroves/status/2042195139477557499?s=61&quot;,&quot;full_text&quot;:&quot;Mythos' Firefox exploitation didn't actually have sandbox enabled and built on top of research from Opus. Shocker.&quot;,&quot;username&quot;:&quot;PhiloGroves&quot;,&quot;name&quot;:&quot;Philo Groves&quot;,&quot;profile_image_url&quot;:&quot;https://pbs.substack.com/profile_images/example.jpg&quot;,&quot;date&quot;:&quot;2026-04-09T10:57:18.000Z&quot;,&quot;photos&quot;:[{&quot;img_url&quot;:&quot;https://pbs.substack.com/media/HFdVfKcXsAAu_Xp.jpg&quot;,&quot;link_url&quot;:&quot;https://t.co/xwWUsb82hW&quot;}],&quot;quoted_tweet&quot;:{},&quot;reply_count&quot;:11,&quot;retweet_count&quot;:55,&quot;like_count&quot;:651,&quot;impression_count&quot;:83416,&quot;expanded_url&quot;:null,&quot;video_url&quot;:null,&quot;belowTheFold&quot;:false}">
-                <div>
-                    <p><span>Philo Groves</span> <span>@PhiloGroves</span></p>
-                </div>
-                <p>Mythos' Firefox exploitation didn't actually have sandbox enabled and built on top of research from Opus. Shocker.</p>
-                <p><img src="https://pbs.substack.com/media/HFdVfKcXsAAu_Xp.jpg" /></p>
-                <div>
-                    <p><span>10:57 AM · Apr 9, 2026</span> <span> · </span> <span>83.4K Views</span></p>
-                    <p><span>11 Replies</span> <span> · </span> <span>55 Reposts</span> <span> · </span> <span>651 Likes</span></p>
-                </div>
-            </div>
-        </a>
+      <a href="https://x.com/sample/status/7" data-component-name="Twitter2ToDOM">
+        <div data-attrs='{"full_text":"The garden is in bloom.","username":"sample","name":"Example Author","date":"2026-04-09T10:57:18.000Z","photos":[{"img_url":"https://cdn.example/flowers.jpg"}]}'>
+          <p>Example Author @sample</p>
+          <p>The garden is in bloom.</p>
+          <p><img src="https://cdn.example/flowers.jpg"></p>
+          <p>83 Views · 5 Reposts</p>
+        </div>
+      </a>
     </article>
     """
-    let doc = try SwiftSoup.parseBodyFragment(html)
+    let doc = try SwiftSoup.parse(html, "https://example.substack.com/p/example")
     let article = try #require(doc.select("article").first())
-
-    let cleaner = ArticleCleaner(options: .default, sourceURL: URL(string: "https://example.substack.com/p/example"))
+    let cleaner = ArticleCleaner(options: .default, rules: SiteRuleRegistry(document: doc))
     try cleaner.postProcessArticle(article)
 
-    let blockquote = try article.select("blockquote").first()
-    #expect(blockquote != nil)
-    #expect(try (article.select("a[data-component-name=\"Twitter2ToDOM\"]").isEmpty()) == true)
-    #expect(try (blockquote?.attr("cite")) == "https://x.com/philogroves/status/2042195139477557499?s=61")
-    #expect(try article.text().contains("Mythos' Firefox exploitation didn't actually have sandbox enabled and built on top of research from Opus. Shocker."))
-    #expect(try article.text().contains("Philo Groves (@PhiloGroves) on X, Apr 9, 2026"))
-    #expect(try (article.text().contains("83.4K Views")) == false)
-    #expect(try (article.text().contains("55 Reposts")) == false)
-    #expect(try (article.select("blockquote img[src=\"https://pbs.substack.com/media/HFdVfKcXsAAu_Xp.jpg\"]").isEmpty()) == false)
+    let blockquote = try #require(article.select("blockquote").first())
+    #expect(try article.select("a[data-component-name=Twitter2ToDOM]").isEmpty())
+    #expect(try blockquote.attr("cite") == "https://x.com/sample/status/7")
+    #expect(try blockquote.text().contains("The garden is in bloom."))
+    #expect(try blockquote.text().contains("Example Author (@sample) on X, Apr 9, 2026"))
+    #expect(try !article.text().contains("83 Views"))
+    #expect(try !article.text().contains("5 Reposts"))
+    #expect(try blockquote.select("img").attr("src") == "https://cdn.example/flowers.jpg")
   }
 
   @Test
@@ -451,10 +308,10 @@ struct ArticleCleanerTests {
         <p><span>Map: Flow of foreign fighters to Syria</span></p>
     </article>
     """
-    let doc = try SwiftSoup.parseBodyFragment(html)
+    let doc = try SwiftSoup.parse(html, "https://www.washingtonpost.com/news")
     let article = try #require(doc.select("article").first())
 
-    let cleaner = ArticleCleaner(options: .default)
+    let cleaner = ArticleCleaner(options: .default, rules: SiteRuleRegistry(document: doc))
     try cleaner.prepArticle(article)
 
     #expect(try (article.text().lowercased().contains("view graphic")) == false)
@@ -625,18 +482,116 @@ struct ArticleCleanerTests {
     #expect(tables.isEmpty())
   }
 
-  // MARK: - cleanHeaders Tests
+  @Test(arguments: [
+    ("<td rowspan='10'>A</td><td>B</td>", true),
+    ("<td colspan='5'>A</td><td>B</td>", true),
+    ("<td colspan='\(Int.max)'>A</td><td rowspan='\(Int.max)'>B</td>", true),
+    ("<td colspan='-4'>A</td><td rowspan='invalid'>B</td>", false)
+  ])
+  func `table classification uses only valid spans from cells`(cells: String, isData: Bool) throws {
+    let doc = try SwiftSoup.parseBodyFragment("<table><tr>\(cells)</tr><tr><td>C</td></tr></table>")
+    let table = try #require(doc.select("table").first())
+    let cleaner = ArticleCleaner(options: .default)
+    try cleaner.markDataTables(doc)
+    #expect(cleaner.dataTableNodeIDs.contains(ObjectIdentifier(table)) == isData)
+  }
+
+  @Test(arguments: [("example[.]org/video", true), ("example[.]org/audio", false), ("[", false)])
+  func `custom video patterns match only source attributes and reject malformed patterns`(pattern: String, kept: Bool) throws {
+    let doc = try SwiftSoup.parseBodyFragment("<iframe src='https://example.org/video' title='example.org/audio'></iframe>")
+    let cleaner = ArticleCleaner(options: .init(allowedVideoURLPattern: pattern))
+    try cleaner.removeDisallowedEmbeds(doc)
+    #expect(try doc.select("iframe").isEmpty() != kept)
+  }
+
+  @Test(arguments: [10, 500, 3000])
+  func `share controls disappear without losing nested media or captions`(threshold: Int) throws {
+    let doc = try SwiftSoup.parseBodyFragment("""
+    <article>
+      <div class="share-photo"><figure><img src="pic.jpg"><figcaption>Photo</figcaption></figure></div>
+      <div class="share-buttons"><a href="send">Send</a></div>
+    </article>
+    """)
+    let article = try #require(doc.select("article").first())
+    let cleaner = ArticleCleaner(options: .init(minimumCharacterCount: threshold))
+    try cleaner.prepArticle(article)
+    #expect(try article.select("img[src=pic.jpg]").count == 1)
+    #expect(try article.text() == "Photo")
+  }
+
+  @Test(arguments: [("en.wikipedia.org", false), ("wikipedia.org.example.org", true), ("example.org", true)])
+  func `Wikipedia short notes stay on unrelated hosts and media survives`(host: String, keepNote: Bool) throws {
+    let doc = try SwiftSoup.parse("""
+      <article><p>First</p><div role="note">Main article: Test</div>
+      <div role="note">See also: Image<img src="image.jpg"></div><p>Last</p></article>
+      """, "https://\(host)/story")
+    let article = try #require(doc.select("article").first())
+    let cleaner = ArticleCleaner(options: .default, allowConditionalCleaning: false, rules: SiteRuleRegistry(document: doc))
+    try cleaner.prepArticle(article)
+    let text = try article.text()
+    #expect(text.contains("Main article: Test") == keepNote)
+    #expect(text.contains("See also: Image"))
+    #expect(try article.select("img").count == 1)
+  }
 
   @Test
-  func `cleanHeaders removes low weight headers`() throws {
-    let html = "<article><h1 class='comment-title'>Title</h1><p>Content</p></article>"
-    let doc = try SwiftSoup.parseBodyFragment(html)
-    let article = try #require(doc.select("article").first())
-
+  func `lazy figures transfer every source to one image and keep existing images`() throws {
+    let doc = try SwiftSoup.parseBodyFragment("""
+      <figure id="a" data-src="photo.jpg" data-srcset="small.jpg, large.jpg 2x"></figure>
+      <figure id="b" data-src="other.jpg"><img src="first.jpg"></figure>
+      <figure id="c" data-srcset="fallback.jpg 1x, full.jpg 2x"></figure>
+      """)
     let cleaner = ArticleCleaner(options: .default)
-    try cleaner.cleanHeaders(article)
+    try cleaner.fixLazyImages(doc)
+    try cleaner.fixLazyImages(doc)
+    #expect(try doc.select("img").count == 3)
+    #expect(try doc.select("#a img").attr("src") == "photo.jpg")
+    #expect(try doc.select("#a img").attr("srcset") == "small.jpg, large.jpg 2x")
+    #expect(try doc.select("#b img").attr("src") == "first.jpg")
+    #expect(try doc.select("#c img").attr("srcset") == "fallback.jpg 1x, full.jpg 2x")
+  }
 
-    let h1 = try article.select("h1")
-    #expect(h1.isEmpty())
+  @Test
+  func `a tiny placeholder needs a usable alternate source`() throws {
+    let doc = try SwiftSoup.parseBodyFragment("""
+      <img id="a" src="data:image/gif;base64,AB" alt="photo.jpg">
+      <img id="b" src="data:image/gif;base64,AB" data-src="photo.jpg">
+      <img id="c" src="data:image/svg+xml;base64,AB" data-src="photo.jpg">
+      <img id="d" src="data:image/gif;base64,AB" srcset="photo.jpg 1x">
+      """)
+    try ArticleCleaner(options: .default).fixLazyImages(doc)
+    #expect(try doc.select("#a").attr("src") == "data:image/gif;base64,AB")
+    #expect(try doc.select("#b").attr("src") == "photo.jpg")
+    #expect(try doc.select("#c").attr("src") == "data:image/svg+xml;base64,AB")
+    #expect(try doc.select("#d").attr("src").isEmpty)
+    #expect(try doc.select("#d").attr("srcset") == "photo.jpg 1x")
+  }
+
+  @Test(arguments: [true, false])
+  func `trimming never crosses the inner edge of a boundary wrapper`(leading: Bool) throws {
+    let edge = "<div><hr><section><p>First</p><br></section><hr></div>"
+    let middle = "<p>Other paragraph</p>"
+    let html = leading ? edge + middle : middle + edge
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let root = try #require(doc.body())
+    try ArticleCleaner(options: .default).trimBoundaryNonContent(root)
+    #expect(try root.select("hr").count == 1)
+    #expect(try root.select("br").count == (leading ? 1 : 0))
+    #expect(try root.select("p").count == 2)
+  }
+
+  @Test
+  func `boundary trimming preserves media and removes empty wrappers at both ends`() throws {
+    let residue = "<div><header><!-- x --><br><span> </span></header><aside><h3> </h3></aside></div>"
+    let html = residue + "<p><img src='hero.jpg'></p><hr><p><video src='movie.mp4'></video></p>" + residue
+    let doc = try SwiftSoup.parseBodyFragment(html)
+    let root = try #require(doc.body())
+    let cleaner = ArticleCleaner(options: .default)
+    try cleaner.trimBoundaryNonContent(root)
+    let once = try root.html()
+    try cleaner.trimBoundaryNonContent(root)
+    #expect(try root.html() == once)
+    #expect(try root.select("div, header, aside").isEmpty())
+    #expect(try root.select("img, video, hr").count == 3)
   }
 }

@@ -29,15 +29,14 @@ struct ReadabilityExtractContentTests {
   }
 
   @Test
-  func `extractCore cleaned element serializes to the same html as parse`() throws {
-    let viaParse = try Readability(html: Self.html, baseURL: URL(string: "https://example.com/post")).parse().content
-
-    // `extractCore` and `serializeCleaned` are both non-consuming, so the same
-    // instance can be borrowed twice — unlike `parse()`/`extractContent()`.
-    let readability = try Readability(html: Self.html, baseURL: URL(string: "https://example.com/post"))
-    let core = try readability.extractCore(inspectionContext: nil)
-    let viaExtract = try readability.serializeCleaned(core.cleaned)
-
-    #expect(viaExtract == viaParse)
+  func `the DOM handoff preserves parsed structure and metadata`() throws {
+    let base = URL(string: "https://example.com/post")
+    let parsed = try Readability(html: Self.html, baseURL: base).parse()
+    let readable = try Readability(html: Self.html, baseURL: base).extractContent()
+    let comparison = DOMComparator.compare(try readable.content.html(), parsed.content)
+    #expect(comparison.isEqual, "\(comparison.diff)")
+    #expect(readable.title == parsed.title)
+    #expect(readable.textContent == parsed.textContent)
+    #expect(readable.excerpt == parsed.excerpt)
   }
 }

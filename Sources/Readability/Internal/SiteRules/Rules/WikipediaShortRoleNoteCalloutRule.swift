@@ -26,7 +26,7 @@ enum WikipediaShortRoleNoteCalloutRule: ArticleCleanerSiteRule {
   static let id = "wikipedia-short-role-note-callout"
   static let hosts: [String]? = ["wikipedia.org"]
 
-  static func apply(to articleContent: Element, context _: ArticleCleanerSiteRuleContext) throws {
+  static func clean(_ articleContent: Element) throws {
     let notes = try articleContent.select("div[role=note], aside[role=note]")
     for note in notes.reversed() {
       guard note.parent() != nil else { continue }

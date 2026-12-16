@@ -11,9 +11,9 @@ public struct ReaderView: View {
 }
 ```
 
-`ReaderView` performs these operations when `link` changes:
+Changing `link` gives the new article its own loading state.
 
-1. It downloads the response with `URLSession.shared`.
+1. It downloads the response with `URLSession.shared`. HTTP responses must have a 2xx status and a nonempty body.
 2. It decodes the HTML from the response charset, an HTML meta charset, UTF-8, or Latin-1.
 3. It extracts the readable DOM with the `Readability` target.
 4. It converts the DOM into `[ArticleBlock]` with the `RichText` target.
@@ -41,7 +41,8 @@ The host application owns the title, metadata, toolbar, reading progress, and na
 ## Styling
 
 `ReaderStyle` remains separate from the extracted block state.
-Changing the style does not start another network request.
+Changing the style keeps the loaded article and its current request.
+The base size and line spacing scale with Dynamic Type.
 
 ```swift
 let style = ReaderStyle(
@@ -59,7 +60,9 @@ let style = ReaderStyle(
 `ReaderView` uses `URLSession.shared` and does not expose request configuration.
 Use the standalone `Readability` and `RichText` products when you need custom headers, cookies, caching, or offline HTML.
 
-The host app owns these controls:
+Relative links and media use the final response URL after redirects, subject to the page's HTML base URL. Changing the link cancels the previous request and discards its state. Cancelling an old request cannot replace the new article with an error.
+
+The loader accepts mislabelled HTML and buffers the entire response. Use a custom client if you need to enforce a MIME allowlist or a byte limit before decoding. The host app manages the following controls.
 
 - URL scheme and credential validation.
 - App Transport Security exceptions.

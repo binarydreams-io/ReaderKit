@@ -35,8 +35,16 @@ struct ReadabilityResultTests {
     #expect(date == Date(timeIntervalSince1970: 1_709_596_800))
   }
 
-  @Test(arguments: [nil, "", "March 5, 2024", "yesterday"])
+  @Test(arguments: [
+    nil, "", "March 5, 2024", "yesterday", "2026-03-04Tbad", "2026-02-31", "2025-02-29T10:00:00Z",
+    "2026-03-04 trailing text", "2026-03-04T20:01:02", "2026-03-04T20:01:02Z extra", "2026-03-04T28:30:00Z"
+  ])
   func `publishedDate is nil for absent or non-ISO values`(value: String?) {
     #expect(result(publishedTime: value).publishedDate == nil)
+  }
+
+  @Test
+  func `leap day is midnight UTC without a time`() {
+    #expect(result(publishedTime: "2024-02-29").publishedDate == Date(timeIntervalSince1970: 1_709_164_800))
   }
 }
