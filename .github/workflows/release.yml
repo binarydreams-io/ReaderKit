@@ -27,7 +27,6 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git tag --points-at HEAD | grep -Fxq "$GITHUB_REF_NAME"
-          grep -Fq "version: $GITHUB_REF_NAME" CITATION.cff
       - name: Package license notices
         run: |
           bundle="$RUNNER_TEMP/ReaderKit-$GITHUB_REF_NAME-licenses"

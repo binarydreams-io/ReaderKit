@@ -14,7 +14,7 @@ swift build \
   -Xswiftc -warnings-as-errors
 
 for consumer in ReaderKitConsumer ReadabilityConsumer RichTextConsumer; do
-  swift run \
+  swift run --skip-build \
     --package-path "$PROJECT_DIR/CompileFixtures/Consumer" \
     --scratch-path "$TEMP_DIR/build" \
     "$consumer"

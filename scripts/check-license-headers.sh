@@ -49,6 +49,8 @@ check_header() {
 
 while IFS= read -r -d '' relative_path; do
   [[ "$relative_path" == *.swift ]] || continue
+  # The index also lists files already removed from the working tree.
+  [[ -e "$PROJECT_DIR/$relative_path" || -L "$PROJECT_DIR/$relative_path" ]] || continue
 
   case "$relative_path" in
     Package.swift)
@@ -64,7 +66,7 @@ while IFS= read -r -d '' relative_path; do
         check_header "$relative_path" Apache-2.0 adapted
       fi
       ;;
-    Sources/ReaderKit/*|Sources/RichText/*|Tests/ReaderKitTests/*|Tests/RichTextTests/*|CompileFixtures/*|Examples/ReaderKitDemo/ReaderKitDemo/*)
+    Sources/ReaderKit/*|Sources/ReaderKitMedia/*|Sources/RichText/*|Tests/ReaderKitTests/*|Tests/RichTextTests/*|CompileFixtures/*|Examples/ReaderKitDemo/ReaderKitDemo/*)
       check_header "$relative_path" MIT original
       ;;
     *)
@@ -76,8 +78,9 @@ done < "$REPOSITORY_FILES"
 
 while IFS= read -r relative_path; do
   [[ -z "$relative_path" || "$relative_path" == \#* ]] && continue
-  git -C "$PROJECT_DIR" ls-files --error-unmatch "$relative_path" >/dev/null || {
-    printf 'License error: original-file inventory entry is not tracked: %s\n' "$relative_path" >&2
+  if [[ ! -f "$PROJECT_DIR/$relative_path" ]] ||
+    ! git -C "$PROJECT_DIR" ls-files --cached --others --exclude-standard --error-unmatch -- "$relative_path" >/dev/null; then
+    printf 'License error: original-file inventory entry is missing or ignored: %s\n' "$relative_path" >&2
     exit 1
-  }
+  fi
 done < "$ORIGINAL_READABILITY_FILES"
