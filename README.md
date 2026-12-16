@@ -15,7 +15,7 @@ The extraction engine is an adapted, non-line-for-line Swift implementation
 of [Mozilla Readability](https://github.com/mozilla/readability).
 ReaderKit adds host-gated site rules, structured inspection reports, and a native `RichText` renderer.
 
-Version `2.0.0` uses Swift tools 6.2.
+Version `2.1.0` requires Swift 6.4 and Xcode 27 or later.
 It supports iOS 17 or later and macOS 14 or later.
 
 <br clear="left">
@@ -41,12 +41,14 @@ Add ReaderKit to your package:
 ```swift
 .package(
   url: "https://github.com/binarydreams-io/ReaderKit",
-  from: "2.0.0"
+  from: "2.1.0"
 )
 ```
 
-Version 2.0 renames several public APIs.
-To upgrade from 1.x, use the migration table in the [Changelog](CHANGELOG.md#200---2026-09-23).
+Version 2.1 preserves the public API of 2.0. If your app also depends on Nuke,
+use a requirement that allows Nuke 14.
+See the [2.1 release notes](CHANGELOG.md#210---2026-12-16) for changes to date parsing and Dynamic Type.
+To upgrade from 1.x, use the [2.0 migration table](CHANGELOG.md#200---2026-09-23).
 
 Add only the product that your target needs:
 
@@ -118,19 +120,20 @@ if let publishedDate = article.publishedDate {
 print(article.content)
 ```
 
-The implementation includes:
+The parser combines the following features.
 
 - Main-content scoring and sibling merging.
 - Metadata from JSON-LD, Open Graph, Twitter Cards, Dublin Core, and document titles.
 - Relative URL resolution for links, images, source sets, and posters.
 - Cleanup for navigation, social controls, ads, related content, and malformed article markup.
 - Host-gated rules for sites that need behavior beyond the generic algorithm.
-- Retry passes for short or unusual documents.
+- Up to four attempts with progressively relaxed cleanup. The longest usable short result can win.
 - A structured `InspectionReport` for candidate scores, rule decisions, retries, and cleanup stages.
 - A `~Copyable` single-use parser that keeps the mutable DOM inside the extraction boundary.
 
-Pass `baseURL` when you know it.
-Readability uses this URL for relative links and host-gated rules.
+Pass the final page URL as `baseURL` to select site rules.
+An HTML `<base>` can change the resolution of relative links and media.
+Use `parseWithInspection()` to see `selectedPassNumber` and `selectionReason`.
 
 Read the complete [Readability API guide](Documentation/Readability.md).
 
@@ -153,18 +156,18 @@ RichTextView(
 )
 ```
 
-RichText converts HTML into `[ArticleBlock]` values:
+RichText converts common HTML elements into `[ArticleBlock]` values.
 
 - Headings and paragraphs with native `AttributedString` runs.
-- Images with alternative text and captions.
+- Images with alternative text, captions, and link destinations.
 - Block quotes and nested ordered or unordered lists.
 - Code blocks with optional language hints.
-- Tables with optional header rows.
+- Tables with header detection and nested blocks in each cell.
 - Video and link embeds.
 - Thematic breaks.
 
 The block model is `Sendable` and independent of presentation settings.
-`RichTextView` renders it as a native, lazy SwiftUI view tree.
+`RichTextView` renders a lazy SwiftUI view tree and scales the typography with Dynamic Type.
 NukeUI loads and caches remote images.
 
 Read the complete [RichText API guide](Documentation/RichText.md).
@@ -188,9 +191,10 @@ RichTextView / ReaderView
 iOS or macOS reading surface
 ```
 
-The targets keep each layer usable on its own:
+The package exposes three library products.
 
-- `Readability` depends only on SwiftSoup.
+- `Readability` has one external dependency, SwiftSoup.
+- `Readability` and `RichText` share a package-internal, Foundation-only `ReaderKitMedia` target for responsive images and video hosts. Neither product depends on the other.
 - `RichText` depends on SwiftSoup and NukeUI.
 - `ReaderKit` composes the two layers and owns URL loading and localized states.
 
@@ -215,20 +219,22 @@ This requirement does not increase the package deployment targets.
 The host app owns its network permissions and App Transport Security policy.
 The macOS demo includes the outgoing-network sandbox entitlement.
 
-`ReaderView` accepts any URL that `URLSession` can load.
+`ReaderView` expects a nonempty response and an HTTP status in the 2xx range for web requests.
+It resolves relative URLs against the final URL after redirects, subject to the HTML base.
 Applications should validate schemes, credentials, redirects, and private-network access for their threat model.
 See [Limitations](LIMITATIONS.md) for the current network and rendering boundaries.
 
 ## Verification
 
-Run the package build and tests:
+The package builds and tests with warnings treated as errors.
 
 ```bash
 swift build -Xswiftc -warnings-as-errors
 swift test -Xswiftc -warnings-as-errors
 ```
 
-Run the full repository check:
+The full check also runs formatting, lint, license, consumer and Xcode builds.
+See [Contributing](CONTRIBUTING.md) for the tools and the separate minimum-dependency check.
 
 ```bash
 ./scripts/quality-gate.sh
@@ -248,6 +254,7 @@ The [Apache License 2.0](LICENSE) applies to:
 The [MIT License](LICENSE-MIT) applies to:
 
 - `Sources/ReaderKit/**`
+- `Sources/ReaderKitMedia/**`
 - `Sources/RichText/**`
 - `Tests/ReaderKitTests/**`
 - `Tests/RichTextTests/**`

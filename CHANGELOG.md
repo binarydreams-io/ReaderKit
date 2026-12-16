@@ -2,6 +2,44 @@
 
 ReaderKit follows [Semantic Versioning](https://semver.org/).
 
+## 2.1.0 - 2026-12-16
+
+ReaderKit 2.1 preserves the public API of 2.0 and still runs on iOS 17 and
+macOS 14. Building it requires Swift 6.4 and Xcode 27 or later.
+
+### Added
+
+- `InspectionReport` identifies the selected attempt, the reason for selection,
+  and document-level decisions. Attempts include their preparation snapshots.
+- `ArticleImage.linkURL` preserves the destination of linked images.
+- `ArticleTable.cellBlocks` and its initializer support media and nested blocks.
+
+### Changed
+
+- Update SwiftSoup to 2.15.0 and Nuke to 14.0.0. SwiftPM can select later
+  minor and patch versions within each major release. Apps with their own
+  Nuke dependency must allow version 14.
+- `ReaderStyle.baseFontSize` and `lineSpacing` now scale with Dynamic Type.
+  Supply values for the default text size.
+- `publishedDate` accepts calendar dates at midnight UTC and requires a time
+  zone for timestamps. `publishedTime` retains the original metadata string.
+
+### Fixed
+
+- Preserve paragraph boundaries, captions, media, code whitespace, and inline styling.
+- Keep host-specific extraction tied to the page URL and scope cleanup to the intended elements.
+- Apply candidate weights consistently, handle nonpositive counts and validate document limits.
+- Keep article text consistent with the final HTML and preserve the order of inline media.
+- Honor HTTP status, redirects, and cancellation when loading or switching articles.
+- Localize the default video accessibility label and avoid reading duplicate image captions.
+
+### Development
+
+- Update SwiftFormat to 0.64.8 in CI.
+- Fix the actionlint download for Intel Mac runners.
+- Exercise the bundled fixtures and provide a separate minimum-dependency test.
+- Run the release checks without exact tool-version or citation-version comparisons.
+
 ## 2.0.0 - 2026-09-23
 
 ReaderKit 2.0 renames public API to follow the Swift API Design Guidelines.
